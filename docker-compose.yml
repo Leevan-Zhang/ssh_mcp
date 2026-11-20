@@ -1,0 +1,23 @@
+services:
+  sms:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      SMS_ADDR: ":8080"
+      SMS_BASE_URL: "http://localhost:8080"
+    volumes:
+      - sms-data:/data
+    restart: unless-stopped
+
+  target:
+    image: linuxserver/openssh-server:latest
+    environment:
+      PASSWORD_ACCESS: "true"
+      USER_NAME: test
+      USER_PASSWORD: testpass
+    ports:
+      - "2222:2222"
+
+volumes:
+  sms-data:

@@ -1,0 +1,6 @@
+data/
+sms
+*.test
+.DS_Store
+.idea/
+.vscode/
