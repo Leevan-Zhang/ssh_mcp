@@ -13,11 +13,19 @@ import (
 	"github.com/Leevan-Zhang/ssh_mcp/internal/web"
 )
 
+var version = "dev"
+
 func main() {
 	addr := flag.String("addr", ":8080", "listen address")
 	dataDir := flag.String("data", "./data", "data directory")
 	baseURL := flag.String("base", "http://localhost:8080", "public base URL shown in UI")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	if v := os.Getenv("SMS_ADDR"); v != "" {
 		*addr = v
@@ -46,7 +54,7 @@ func main() {
 	httpMux.Handle("/mcp/", tools.Handler())
 	h.Routes(httpMux)
 	httpMux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("ok"))
+		_, _ = w.Write([]byte("ok " + version))
 	})
 
 	fmt.Printf("SMS listening on %s (data=%s)\n", *addr, *dataDir)

@@ -21,8 +21,12 @@ func agentFromRequest(r *http.Request) (id, envelope string) {
 	return id, envelope
 }
 
+type ctxKey string
+
+const agentIDKey ctxKey = "agent_id"
+
 func contextAgentID(ctx context.Context) string {
-	if v := ctx.Value("agent_id"); v != nil {
+	if v := ctx.Value(agentIDKey); v != nil {
 		if s, ok := v.(string); ok {
 			return s
 		}
@@ -48,18 +52,27 @@ func (t *Tools) authMiddleware(next http.Handler) http.Handler {
 			http.Error(w, "unauthorized: "+err.Error(), http.StatusUnauthorized)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), "agent_id", id)))
+		t.st.TouchAgentSeen(id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), agentIDKey, id)))
 	})
 }
 
 func (t *Tools) Handler() http.Handler {
 	srv := server.NewMCPServer("sms", "0.1.0")
+	add := func(tool mcp.Tool, h server.ToolHandlerFunc) {
+		srv.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if id := contextAgentID(ctx); id != "" {
+				t.st.TouchAgentAction(id)
+			}
+			return h(ctx, req)
+		})
+	}
 
 	tool := mcp.NewTool("sms_ssh_exec",
-		mcp.WithDescription("Execute a command on the agent's persistent shell for the given server alias. State (cwd, env) persists across calls."),
+		mcp.WithDescription("Execute a command on the agent's persistent shell for the given server alias. State (cwd, env, umask) persists across calls. A command that calls exit terminates the shell; the next call reconnects with a fresh one."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["server","command"],"properties":{"server":{"type":"string"},"command":{"type":"string"},"io_timeout":{"type":"number"},"runtime_timeout":{"type":"number"}}}`)),
 	)
-	srv.AddTool(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(tool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		agentID := contextAgentID(ctx)
 		sv := req.GetString("server", "")
 		cmd := req.GetString("command", "")
@@ -80,12 +93,13 @@ func (t *Tools) Handler() http.Handler {
 		mcp.WithDescription("Poll a previously started command by handle_id."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["handle_id"],"properties":{"handle_id":{"type":"string"}}}`)),
 	)
-	srv.AddTool(pollTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(pollTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		agentID := contextAgentID(ctx)
 		hid := req.GetString("handle_id", "")
 		if hid == "" {
 			return mcp.NewToolResultError("handle_id required"), nil
 		}
-		res, ok := t.mux.Poll(hid)
+		res, ok := t.mux.Poll(hid, agentID)
 		if !ok {
 			return mcp.NewToolResultError("unknown handle_id"), nil
 		}
@@ -96,7 +110,7 @@ func (t *Tools) Handler() http.Handler {
 		mcp.WithDescription("Send Ctrl+C to the running command on the given server."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["server"],"properties":{"server":{"type":"string"}}}`)),
 	)
-	srv.AddTool(intTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(intTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		agentID := contextAgentID(ctx)
 		sv := req.GetString("server", "")
 		if err := t.st.CheckGrant(agentID, sv, false); err != nil {
@@ -112,7 +126,7 @@ func (t *Tools) Handler() http.Handler {
 		mcp.WithDescription("Close this agent's persistent shell on the given server."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["server"],"properties":{"server":{"type":"string"}}}`)),
 	)
-	srv.AddTool(closeTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(closeTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		agentID := contextAgentID(ctx)
 		sv := req.GetString("server", "")
 		t.mux.CloseSession(agentID, sv)
@@ -123,7 +137,7 @@ func (t *Tools) Handler() http.Handler {
 		mcp.WithDescription("Read a remote file (max 2MB)."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["server","path"],"properties":{"server":{"type":"string"},"path":{"type":"string"}}}`)),
 	)
-	srv.AddTool(readTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(readTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		agentID := contextAgentID(ctx)
 		sv := req.GetString("server", "")
 		path := req.GetString("path", "")
@@ -141,7 +155,7 @@ func (t *Tools) Handler() http.Handler {
 		mcp.WithDescription("Write content to a remote file (max 2MB)."),
 		mcp.WithRawInputSchema(json.RawMessage(`{"type":"object","required":["server","path","content"],"properties":{"server":{"type":"string"},"path":{"type":"string"},"content":{"type":"string"},"append":{"type":"boolean"},"make_dirs":{"type":"boolean"}}}`)),
 	)
-	srv.AddTool(writeTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add(writeTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		agentID := contextAgentID(ctx)
 		sv := req.GetString("server", "")
 		path := req.GetString("path", "")

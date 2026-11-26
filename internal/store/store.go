@@ -15,6 +15,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,10 +47,12 @@ type ServerWithSecret struct {
 }
 
 type Agent struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Status    string `json:"status"`
-	CreatedAt string `json:"created_at"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Status       string `json:"status"`
+	CreatedAt    string `json:"created_at"`
+	LastSeenAt   string `json:"last_seen_at"`
+	LastActionAt string `json:"last_action_at"`
 }
 
 type Grant struct {
@@ -154,7 +157,39 @@ func (s *Store) migrate() error {
 			return err
 		}
 	}
+	for _, col := range []string{"last_seen_at", "last_action_at"} {
+		if err := s.addColumnIfMissing("agents", col); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func (s *Store) addColumnIfMissing(table, column string) error {
+	rows, err := s.db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	found := false
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			rows.Close()
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = s.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` TEXT NOT NULL DEFAULT ''`)
+	return err
 }
 
 func (s *Store) serverKey(alias string) ([]byte, error) {
@@ -252,8 +287,18 @@ func (s *Store) UpdateServer(alias, host string, port int, username, authType, s
 }
 
 func (s *Store) DeleteServer(alias string) error {
-	_, err := s.db.Exec(`DELETE FROM servers WHERE alias=?`, alias)
-	return err
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM grants WHERE server_alias=?`, alias); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM servers WHERE alias=?`, alias); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 func (s *Store) GetServer(alias string) (*ServerWithSecret, error) {
@@ -293,6 +338,18 @@ func (s *Store) ListServers() ([]Server, error) {
 }
 
 func (s *Store) RegisterAgent(name string) (id, secret, envelope string, err error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", "", "", fmt.Errorf("agent name required")
+	}
+	if len([]rune(name)) > 64 {
+		return "", "", "", fmt.Errorf("agent name too long")
+	}
+	for _, r := range name {
+		if r < 32 || r == 127 {
+			return "", "", "", fmt.Errorf("agent name has invalid characters")
+		}
+	}
 	id = uuid.NewString()
 	raw := make([]byte, 32)
 	if _, err := io.ReadFull(rand.Reader, raw); err != nil {
@@ -335,7 +392,7 @@ func (s *Store) AuthAgent(id, envelope string) error {
 }
 
 func (s *Store) ListAgents() ([]Agent, error) {
-	rows, err := s.db.Query(`SELECT id,name,status,created_at FROM agents ORDER BY created_at`)
+	rows, err := s.db.Query(`SELECT id,name,status,created_at,last_seen_at,last_action_at FROM agents ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -343,12 +400,30 @@ func (s *Store) ListAgents() ([]Agent, error) {
 	var out []Agent
 	for rows.Next() {
 		var a Agent
-		if err := rows.Scan(&a.ID, &a.Name, &a.Status, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.Status, &a.CreatedAt, &a.LastSeenAt, &a.LastActionAt); err != nil {
 			return nil, err
 		}
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+func (s *Store) GetAgent(id string) (*Agent, error) {
+	var a Agent
+	err := s.db.QueryRow(`SELECT id,name,status,created_at,last_seen_at,last_action_at FROM agents WHERE id=?`, id).
+		Scan(&a.ID, &a.Name, &a.Status, &a.CreatedAt, &a.LastSeenAt, &a.LastActionAt)
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
+func (s *Store) TouchAgentSeen(id string) {
+	_, _ = s.db.Exec(`UPDATE agents SET last_seen_at=? WHERE id=?`, nowStr(), id)
+}
+
+func (s *Store) TouchAgentAction(id string) {
+	_, _ = s.db.Exec(`UPDATE agents SET last_action_at=? WHERE id=?`, nowStr(), id)
 }
 
 func (s *Store) SetAgentStatus(id, status string) error {
@@ -365,7 +440,29 @@ func (s *Store) DeleteAgent(id string) error {
 	return err
 }
 
+func (s *Store) hasAgent(agentID string) bool {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM agents WHERE id=?`, agentID).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
+func (s *Store) HasServer(alias string) bool {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM servers WHERE alias=?`, alias).Scan(&n); err != nil {
+		return false
+	}
+	return n > 0
+}
+
 func (s *Store) SetGrant(agentID, alias string, allowExec, allowSFTP bool) error {
+	if !s.hasAgent(agentID) {
+		return fmt.Errorf("unknown agent %q", agentID)
+	}
+	if !s.HasServer(alias) {
+		return fmt.Errorf("unknown server %q", alias)
+	}
 	ex, sftp := 0, 0
 	if allowExec {
 		ex = 1
@@ -421,11 +518,19 @@ func (s *Store) CheckGrant(agentID, alias string, sftp bool) error {
 	return nil
 }
 
-func (s *Store) Log(agentID, alias, command, status string, exitCode int) {
-	cmd := command
-	if len(cmd) > 2000 {
-		cmd = cmd[:2000]
+func truncateRunes(s string, n int) string {
+	if n <= 0 {
+		return ""
 	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+func (s *Store) Log(agentID, alias, command, status string, exitCode int) {
+	cmd := truncateRunes(command, 2000)
 	_, _ = s.db.Exec(`INSERT INTO audit_log(agent_id,server_alias,command,exit_code,status,created_at) VALUES(?,?,?,?,?,?)`,
 		agentID, alias, cmd, exitCode, status, nowStr())
 }
@@ -453,15 +558,44 @@ func (s *Store) IsAdminSetup() (bool, error) {
 	return n > 0, err
 }
 
+func validateAdminPassword(pw string) error {
+	if len([]rune(pw)) < 12 {
+		return fmt.Errorf("password too short (min 12)")
+	}
+	return nil
+}
+
 func (s *Store) SetAdminPassword(pw string) error {
-	if len(pw) < 8 {
-		return fmt.Errorf("password too short (min 8)")
+	if err := validateAdminPassword(pw); err != nil {
+		return err
+	}
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM meta WHERE k='admin_hash'`).Scan(&n); err != nil {
+		return err
+	}
+	if n > 0 {
+		return fmt.Errorf("admin already set up")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
 	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`INSERT INTO meta(k,v) VALUES('admin_hash',?) ON CONFLICT(k) DO UPDATE SET v=excluded.v`, string(hash))
+	_, err = s.db.Exec(`INSERT INTO meta(k,v) VALUES('admin_hash',?)`, string(hash))
+	return err
+}
+
+func (s *Store) ChangeAdminPassword(old, new string) error {
+	if err := s.CheckAdminPassword(old); err != nil {
+		return err
+	}
+	if err := validateAdminPassword(new); err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(new), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.Exec(`UPDATE meta SET v=? WHERE k='admin_hash'`, string(hash))
 	return err
 }
 
@@ -495,8 +629,8 @@ type backupFile struct {
 }
 
 func (s *Store) Export(password string) ([]byte, error) {
-	if len(password) < 4 {
-		return nil, fmt.Errorf("export password too short")
+	if len([]rune(password)) < 12 {
+		return nil, fmt.Errorf("export password too short (min 12)")
 	}
 	rows, err := s.db.Query(`SELECT alias FROM servers`)
 	if err != nil {
@@ -548,66 +682,101 @@ func (s *Store) Export(password string) ([]byte, error) {
 	return json.MarshalIndent(bf, "", "  ")
 }
 
-func (s *Store) Import(data []byte, password string) (int, error) {
-	rawAuto, err := json.Marshal(map[string]any{"note": "auto-backup-before-import", "at": nowStr()})
-	_ = rawAuto
-	cur, err := s.snapshotPlain()
-	if err != nil {
-		return 0, err
-	}
-	_ = os.WriteFile(filepath.Join(s.dir, "auto-backup-"+time.Now().UTC().Format("20060102-150405")+".json"), cur, 0o600)
-
+func (s *Store) Import(data []byte, password string) (servers, grantsRestored, grantsSkipped int, err error) {
 	var bf backupFile
 	if err := json.Unmarshal(data, &bf); err != nil {
-		return 0, fmt.Errorf("bad backup file")
+		return 0, 0, 0, fmt.Errorf("bad backup file")
 	}
 	salt, err := base64.StdEncoding.DecodeString(bf.Salt)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
 	nonce, err := base64.StdEncoding.DecodeString(bf.Nonce)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
 	ct, err := base64.StdEncoding.DecodeString(bf.Data)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
 	key := pbkdf2.Key([]byte(password), salt, 210000, 32, sha256.New)
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return 0, err
+		return 0, 0, 0, err
 	}
 	g, _ := cipher.NewGCM(block)
 	pt, err := g.Open(nil, nonce, ct, nil)
 	if err != nil {
-		return 0, fmt.Errorf("wrong password or corrupted file")
+		return 0, 0, 0, fmt.Errorf("wrong password or corrupted file")
 	}
 	var p backupPayload
 	if err := json.Unmarshal(pt, &p); err != nil {
-		return 0, fmt.Errorf("bad backup payload")
+		return 0, 0, 0, fmt.Errorf("bad backup payload")
 	}
-	n := 0
+	if err := s.writeAutoBackup(password); err != nil {
+		return 0, 0, 0, err
+	}
 	for _, bs := range p.Servers {
 		if bs.Alias == "" {
 			continue
 		}
 		k, err := s.serverKey(bs.Alias)
 		if err != nil {
-			return n, err
+			return servers, grantsRestored, grantsSkipped, err
 		}
 		blob, err := aesSeal(k, []byte(bs.Secret))
 		if err != nil {
-			return n, err
+			return servers, grantsRestored, grantsSkipped, err
 		}
 		_, err = s.db.Exec(`INSERT INTO servers(alias,host,port,username,auth_type,secret_blob,created_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(alias) DO UPDATE SET host=excluded.host,port=excluded.port,username=excluded.username,auth_type=excluded.auth_type,secret_blob=excluded.secret_blob`,
 			bs.Alias, bs.Host, bs.Port, bs.Username, bs.AuthType, blob, nowStr())
 		if err != nil {
-			return n, err
+			return servers, grantsRestored, grantsSkipped, err
 		}
-		n++
+		servers++
 	}
-	return n, nil
+	for _, gr := range p.Grants {
+		if gr.AgentID == "" || gr.ServerAlias == "" {
+			grantsSkipped++
+			continue
+		}
+		if !s.hasAgent(gr.AgentID) || !s.HasServer(gr.ServerAlias) {
+			grantsSkipped++
+			continue
+		}
+		if err := s.SetGrant(gr.AgentID, gr.ServerAlias, gr.AllowExec, gr.AllowSFTP); err != nil {
+			grantsSkipped++
+			continue
+		}
+		grantsRestored++
+	}
+	return servers, grantsRestored, grantsSkipped, nil
+}
+
+func (s *Store) writeAutoBackup(password string) error {
+	enc, err := s.Export(password)
+	if err != nil {
+		return err
+	}
+	name := "auto-backup-" + time.Now().UTC().Format("20060102-150405") + "-" + uuid.NewString()[:8] + ".enc"
+	if err := os.WriteFile(filepath.Join(s.dir, name), enc, 0o600); err != nil {
+		return err
+	}
+	return s.pruneAutoBackups(10)
+}
+
+func (s *Store) pruneAutoBackups(keep int) error {
+	entries, err := filepath.Glob(filepath.Join(s.dir, "auto-backup-*.enc"))
+	if err != nil {
+		return err
+	}
+	if len(entries) <= keep {
+		return nil
+	}
+	for i := 0; i < len(entries)-keep; i++ {
+		_ = os.Remove(entries[i])
+	}
+	return nil
 }
 
 func (s *Store) snapshotPlain() ([]byte, error) {
@@ -631,6 +800,9 @@ func (s *Store) snapshotPlain() ([]byte, error) {
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	p.Grants, _ = s.ListGrants()
+	p.Grants, err = s.ListGrants()
+	if err != nil {
+		return nil, err
+	}
 	return json.MarshalIndent(p, "", "  ")
 }

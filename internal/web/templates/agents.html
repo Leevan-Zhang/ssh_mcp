@@ -1,1 +1,103 @@
-{{define "content"}}<h2>Agent</h2>{{if .Envelope}}<div class="alert">已为 <b>{{.NewName}}</b> 生成凭证，请立即下载保存（secret 只显示一次）：<br><a class="btn" href="/ui/agents?download={{.NewID}}">下载 agent.json</a><pre>{{.Envelope}}</pre><p class="muted">导入导出恢复后需重新下发信封，此处下载即最新。</p></div>{{end}}<table><tr><th>ID</th><th>名称</th><th>状态</th><th>操作</th></tr>{{range .Agents}}<tr><td><code>{{.ID}}</code></td><td>{{.Name}}</td><td>{{.Status}}</td><td>{{if eq .Status "active"}}<a class="btn ghost" href="/ui/agents?disable={{.ID}}">禁用</a>{{else}}<a class="btn ghost" href="/ui/agents?enable={{.ID}}">启用</a>{{end}} <a class="btn ghost" href="/ui/agents?del={{.ID}}" onclick="return confirm('删除该 Agent？')">删除</a></td></tr>{{end}}</table><h3>新建 Agent</h3><form class="grid" method="post" action="/ui/agents"><input name="name" placeholder="名称，如 claude-mac" required><button class="btn" type="submit">创建并生成信封</button></form><h3>授权</h3><form class="grid" method="post" action="/ui/grants"><input name="agent_id" placeholder="Agent ID"><input name="server" placeholder="服务器别名"><button class="btn" type="submit">允许 exec+sftp</button></form><p class="muted">当前授权：</p><table><tr><th>Agent</th><th>服务器</th><th>exec</th><th>sftp</th><th>操作</th></tr>{{range .Grants}}<tr><td><code>{{.AgentID}}</code></td><td><code>{{.ServerAlias}}</code></td><td>{{.AllowExec}}</td><td>{{.AllowSFTP}}</td><td><a class="btn ghost" href="/ui/grants?del=1&agent_id={{.AgentID}}&server={{.ServerAlias}}">移除</a></td></tr>{{end}}</table>{{end}}
+{{define "content"}}<div class="pagehead">
+<div>
+<h2>Agent 与授权</h2>
+<p>创建调用方身份并授权它能碰哪些服务器。secret 只显示一次。</p>
+</div>
+<div class="toolbar">
+<input class="search" data-filter-table="#agent-table" placeholder="搜索 Agent 名称 / ID">
+</div>
+</div>{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}{{if .Flash}}<div class="alert {{if .Flash.Err}}warn{{else}}ok{{end}}">{{if .Flash.Err}}创建失败：{{.Flash.Err}}{{else}}已为 <b>{{.Flash.Name}}</b> 生成凭证，请立即下载保存：<br>
+<a class="btn sm" href="/ui/agents?download={{.Flash.ID}}">下载 agent.json</a>
+<pre>{{.Flash.Credential}}</pre>
+<p class="muted">凭证仅在本页显示一次，刷新后不再出现；导入导出恢复后需重新下发信封。</p>{{end}}</div>{{end}}<div class="panel">
+<table id="agent-table">
+<thead>
+<tr>
+<th>名称</th>
+<th>ID</th>
+<th>状态</th>
+<th>MCP 连接</th>
+<th>最近连接</th>
+<th>最近动作</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>{{range .Agents}}<tr>
+<td>{{.Name}}</td>
+<td><span class="id">{{.ID}}</span></td>
+<td>{{if eq .Status "active"}}<span class="pill ok">启用中</span>{{else}}<span class="pill warn">已禁用</span>{{end}}</td>
+<td>{{if ne .Status "active"}}<span class="pill dim">不可用</span>{{else if .Online}}<span class="pill ok">已连接</span>{{else}}<span class="pill dim">未连接</span>{{end}}</td>
+<td>{{.SeenText}}</td>
+<td>{{.ActionText}}</td>
+<td><div class="opsrow">{{if eq .Status "active"}}<form class="inline" method="post" action="/ui/agents">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="op" value="disable">
+<input type="hidden" name="id" value="{{.ID}}">
+<button class="btn ghost sm" type="submit">禁用</button>
+</form>{{else}}<form class="inline" method="post" action="/ui/agents">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="op" value="enable">
+<input type="hidden" name="id" value="{{.ID}}">
+<button class="btn ghost sm" type="submit">启用</button>
+</form>{{end}}<form class="inline" method="post" action="/ui/agents" onsubmit="return confirm('删除该 Agent？授权会一并清理')">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="op" value="del">
+<input type="hidden" name="id" value="{{.ID}}">
+<button class="btn danger sm" type="submit">删除</button>
+</form></div></td>
+</tr>{{else}}<tr>
+<td colspan="7"><div class="empty">还没有 Agent，先在下面创建一个。</div></td>
+</tr>{{end}}</tbody>
+</table>
+</div>
+<div class="grid2">
+<div class="panel">
+<h3>新建 Agent</h3>
+<p class="sub">一个 Agent 对应一个调用方，信封即它的登录凭证。</p>
+<form class="grid" method="post" action="/ui/agents">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="f"><b>名称</b><input name="name" placeholder="如 claude-mac" required></label>
+<div><button class="btn" type="submit">创建并生成信封</button></div>
+</form>
+</div>
+<div class="panel">
+<h3>授权</h3>
+<p class="sub">允许某个 Agent 对某台服务器用 exec / sftp，默认两者全开。</p>
+<form class="grid" method="post" action="/ui/grants">
+<input type="hidden" name="csrf" value="{{.CSRF}}">
+<label class="f"><b>Agent ID</b><input name="agent_id" placeholder="粘贴上方 ID"></label>
+<label class="f"><b>服务器别名</b><input name="server" placeholder="如 prod-db"></label>
+<div><button class="btn" type="submit">允许 exec + sftp</button></div>
+</form>
+</div>
+</div>
+<div class="panel">
+<h3>当前授权</h3>
+<p class="sub">删服务器或删 Agent 时，对应授权会自动清理。</p>
+<table>
+<thead>
+<tr>
+<th>Agent</th>
+<th>服务器</th>
+<th>exec</th>
+<th>sftp</th>
+<th>操作</th>
+</tr>
+</thead>
+<tbody>{{range .Grants}}<tr>
+<td><span class="id">{{.AgentID}}</span></td>
+<td><code>{{.ServerAlias}}</code></td>
+<td>{{if .AllowExec}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
+<td>{{if .AllowSFTP}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
+<td><form class="inline" method="post" action="/ui/grants">
+<input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input type="hidden" name="op" value="del">
+<input type="hidden" name="agent_id" value="{{.AgentID}}">
+<input type="hidden" name="server" value="{{.ServerAlias}}">
+<button class="btn ghost sm" type="submit">移除</button>
+</form></td>
+</tr>{{else}}<tr>
+<td colspan="5"><div class="empty">暂无授权，先在上面授权。</div></td>
+</tr>{{end}}</tbody>
+</table>
+</div>{{end}}
