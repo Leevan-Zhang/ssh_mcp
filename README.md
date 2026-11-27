@@ -22,13 +22,14 @@ Add a server in the UI (alias e.g. `prod-db`), create an agent, download `agent.
 
 | Tool | Purpose |
 |---|---|
-| `sms_ssh_exec` | Run a command in the agent's persistent shell (`server`, `command`, `io_timeout`, `runtime_timeout`) |
-| `sms_ssh_poll` | Fetch output of a handed-off command by `handle_id` |
-| `sms_ssh_interrupt` | Send Ctrl+C to the running command |
-| `sms_ssh_close` | Close the agent's session on a server |
-| `sms_sftp_read` / `sms_sftp_write` | Read/write small remote files (2MB cap) |
+| `sms_ssh_exec` | Run a command in the agent's persistent shell (`server`, `command`, `io_timeout`, `runtime_timeout`). Non-interactive only; one foreground command per server |
+| `sms_list_servers` | List aliases this agent may use, with exec/sftp permissions |
+| `sms_ssh_poll` | Check a handed-off command by `handle_id` (`wait_seconds` 0-50 blocks) |
+| `sms_ssh_interrupt` | Send Ctrl+C to the running command (optional `handle_id`) |
+| `sms_ssh_close` | Close the agent's session on a server (aborts its live job) |
+| `sms_sftp_read` / `sms_sftp_write` | Read/write remote files (2MB cap per call; read supports `offset`/`limit` slices) |
 
-Commands run in a persistent PTY shell: `cd` and env persist across calls. Calls block up to 50s; longer commands return `status=running` + `handle_id` for polling. Each (agent, server) pair gets an isolated shell.
+Commands run in a persistent PTY shell: `cd` and env persist across calls within one shell, but an idled-out (30 min) or rebuilt shell is declared with `new_session=1` — re-establish state. Calls block up to 50s; longer commands return interim `status` (`running`/`no_output`/`runtime_timeout`) + `handle_id` for polling. While a job is live, exec on the same server is refused (`session busy`); output keeps the head with `truncated=true` when cut. Error contract: [`docs/agent-contract.md`](./docs/agent-contract.md). Each (agent, server) pair gets an isolated shell.
 
 ## Dev
 

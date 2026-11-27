@@ -22,13 +22,14 @@ open http://localhost:8080/ui   # 首次打开先设管理员密码
 
 | 工具 | 用途 |
 |---|---|
-| `sms_ssh_exec` | 在该 Agent 的常驻 shell 里执行命令（参数 `server`、`command`、`io_timeout`、`runtime_timeout`） |
-| `sms_ssh_poll` | 按 `handle_id` 取回长命令的输出 |
-| `sms_ssh_interrupt` | 发 Ctrl+C 中断正在跑的命令 |
-| `sms_ssh_close` | 关闭该 Agent 在某服务器上的会话 |
-| `sms_sftp_read` / `sms_sftp_write` | 读写远端小文件（2MB 上限） |
+| `sms_ssh_exec` | 在该 Agent 的常驻 shell 里执行命令（参数 `server`、`command`、`io_timeout`、`runtime_timeout`）。仅非交互；每 server 一次只跑一条 |
+| `sms_list_servers` | 列出该 Agent 可用的别名及 exec/sftp 权限 |
+| `sms_ssh_poll` | 按 `handle_id` 查询挂起命令（`wait_seconds` 0-50 可阻塞等） |
+| `sms_ssh_interrupt` | 发 Ctrl+C 中断正在跑的命令（可选 `handle_id`） |
+| `sms_ssh_close` | 关闭该 Agent 在某服务器上的会话（会中止其 live job） |
+| `sms_sftp_read` / `sms_sftp_write` | 读写远端文件（单次 2MB 上限；读支持 `offset`/`limit` 分片） |
 
-命令跑在常驻 PTY shell 里，`cd` 与环境变量跨调用保持。单次调用最多等 50 秒，超长命令返回 `status=running` + `handle_id` 轮询。每个（Agent，服务器）二元组一条隔离会话，互不可见。
+命令跑在常驻 PTY shell 里，`cd` 与环境变量在同一个 shell 内跨调用保持；但空闲回收（30 分钟）或重建的 shell 会以 `new_session=1` 声明——请重建状态。单次调用最多等 50 秒，超长命令返回中间态 `status`（`running`/`no_output`/`runtime_timeout`）+ `handle_id` 轮询。有 job 在跑时同 server 拒绝再 exec（`session busy`）；输出保留头部并以 `truncated=true` 标注。错误契约见[`docs/agent-contract.zh-CN.md`](./docs/agent-contract.zh-CN.md)。每个（Agent，服务器）二元组一条隔离会话，互不可见。
 
 ## 本地开发
 

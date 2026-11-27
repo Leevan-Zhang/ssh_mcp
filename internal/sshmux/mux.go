@@ -22,33 +22,59 @@ const (
 	DefaultIOTimeout = 10 * time.Second
 	MaxWaitPerCall   = 50 * time.Second
 	MaxOutputBytes   = 2 << 20
-	MaxInlineBytes   = 32 << 10
+	MaxInlineRunes   = 32 << 10
 	MaxSFTPBytes     = 2 << 20
 	idleReapAfter    = 30 * time.Minute
 )
 
+const (
+	StatusSuccess        = "success"
+	StatusCommandFailed  = "command_failed"
+	StatusRunning        = "running"
+	StatusNoOutput       = "no_output"
+	StatusRuntimeTimeout = "runtime_timeout"
+	StatusError          = "error"
+)
+
+const InterimExitCode = -1
+
+// isTerminalStatus reports whether st ends a command: after it the client must
+// not poll again.
+func isTerminalStatus(st string) bool {
+	return st == StatusSuccess || st == StatusCommandFailed || st == StatusError
+}
+
+const truncHintFmt = "\n[output truncated: kept first %d of %d runes; redirect to a file and read with tail -n, or use sms_sftp_read with offset/limit]"
+
 type ExecResult struct {
-	Status    string `json:"status"`
-	ExitCode  int    `json:"exit_code"`
-	Output    string `json:"output"`
-	Stderr    string `json:"stderr"`
-	Truncated bool   `json:"truncated"`
-	HandleID  string `json:"handle_id"`
+	Status     string `json:"status"`
+	ExitCode   int    `json:"exit_code"`
+	Output     string `json:"output"`
+	Stderr     string `json:"stderr"`
+	Truncated  bool   `json:"truncated"`
+	HandleID   string `json:"handle_id"`
+	Cwd        string `json:"cwd,omitempty"`
+	SessionID  string `json:"session_id,omitempty"`
+	NewSession bool   `json:"new_session,omitempty"`
 }
 
 type job struct {
-	id        string
-	agentID   string
-	alias     string
-	command   string
-	updatedAt time.Time
-	done      chan struct{}
-	result    ExecResult
-	err       error
+	id         string
+	agentID    string
+	alias      string
+	command    string
+	updatedAt  time.Time
+	terminal   bool
+	done       chan struct{}
+	result     ExecResult
+	sessionID  string
+	newSession bool
+	err        error
 }
 
 type session struct {
 	key       string
+	sessionID string
 	client    *ssh.Client
 	sess      *ssh.Session
 	stdin     io.WriteCloser
@@ -236,7 +262,7 @@ func (m *Mux) dialConfig(sv *store.ServerWithSecret) (*ssh.ClientConfig, error) 
 	}, nil
 }
 
-func (m *Mux) getSession(agentID, alias string) (*session, error) {
+func (m *Mux) getSession(agentID, alias string) (*session, bool, error) {
 	key := agentID + "\x00" + alias
 	m.mu.Lock()
 	if s, ok := m.sessions[key]; ok {
@@ -245,7 +271,7 @@ func (m *Mux) getSession(agentID, alias string) (*session, error) {
 			s.lastUse = time.Now()
 			s.mu.Unlock()
 			m.mu.Unlock()
-			return s, nil
+			return s, false, nil
 		}
 		delete(m.sessions, key)
 	}
@@ -257,11 +283,11 @@ func (m *Mux) getSession(agentID, alias string) (*session, error) {
 			err := m.creatErr[key]
 			m.mu.Unlock()
 			if err != nil {
-				return nil, err
+				return nil, false, err
 			}
-			return nil, fmt.Errorf("session creation failed")
+			return nil, false, fmt.Errorf("session creation failed")
 		}
-		return s, nil
+		return s, true, nil
 	}
 	ch := make(chan *session, 1)
 	m.creating[key] = ch
@@ -274,14 +300,14 @@ func (m *Mux) getSession(agentID, alias string) (*session, error) {
 		close(ch)
 		delete(m.creating, key)
 		m.mu.Unlock()
-		return nil, err
+		return nil, false, err
 	}
 	m.sessions[key] = s
 	delete(m.creating, key)
 	delete(m.creatErr, key)
 	ch <- s
 	m.mu.Unlock()
-	return s, nil
+	return s, true, nil
 }
 
 func (m *Mux) buildSession(key, alias string) (*session, error) {
@@ -332,7 +358,7 @@ func (m *Mux) buildSession(key, alias string) (*session, error) {
 		client.Close()
 		return nil, err
 	}
-	s := &session{key: key, client: client, sess: ch, stdin: stdin, stdout: stdout, lastUse: time.Now()}
+	s := &session{key: key, sessionID: uuid.NewString(), client: client, sess: ch, stdin: stdin, stdout: stdout, lastUse: time.Now()}
 	s.startPump()
 	// Drain the login banner + first prompt, then silence the shell via a
 	// separate exec channel (no PTY echo there) plus a READY marker on the shell.
@@ -441,6 +467,77 @@ func (s *session) terminalErr() error {
 	}
 }
 
+// finishResult shapes a raw ExecResult body into its wire form: head-kept
+// truncation with Truncated=true plus a hint line, and the new-shell notice
+// when the shell was (re)built for this command. The trailing __SMS_CWD__
+// marker is stripped from display output after Cwd is extracted.
+func finishResult(res ExecResult, rawBody string, newShell bool) ExecResult {
+	if cwd := shellCwd(rawBody); cwd != "" {
+		res.Cwd = cwd
+	}
+	rawBody = stripCwdMarker(rawBody)
+	text, trunc := truncInline(rawBody)
+	out := text
+	if trunc {
+		out += fmt.Sprintf(truncHintFmt, MaxInlineRunes, truncTotal(rawBody))
+	}
+	if newShell {
+		out = "[new shell: cd/env from any previous shell is gone; re-establish it]\n" + out
+	}
+	res.Output = out
+	res.Truncated = trunc
+	return res
+}
+
+// stripCwdMarker removes the trailing wrapper-appended cwd marker line so the
+// client sees only its own command output. The directory is still reported
+// via ExecResult.Cwd.
+func stripCwdMarker(body string) string {
+	const mark = "__SMS_CWD__"
+	lines := strings.Split(body, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		t := strings.TrimSpace(lines[i])
+		if t == "" {
+			continue
+		}
+		if strings.HasPrefix(t, mark) {
+			lines = append(lines[:i], lines[i+1:]...)
+		}
+		break
+	}
+	return strings.Join(lines, "\n")
+}
+
+// shellCwd extracts the trailing __SMS_CWD__ marker the wrapper appends.
+// Absence (old shells, marker eaten by a weird prompt) means "unknown", not "".
+func shellCwd(body string) string {
+	const mark = "__SMS_CWD__"
+	idx := strings.LastIndex(body, mark)
+	if idx < 0 {
+		return ""
+	}
+	rest := strings.TrimSpace(body[idx+len(mark):])
+	if i := strings.IndexAny(rest, "\r\n"); i >= 0 {
+		rest = rest[:i]
+	}
+	return strings.TrimSpace(rest)
+}
+
+// interimResult builds a non-terminal result: no valid exit code yet, output
+// marked interim so the client knows it must poll.
+func interimResult(status, rawBody string, newShell bool) ExecResult {
+	return finishResult(ExecResult{Status: status, ExitCode: InterimExitCode}, rawBody, newShell)
+}
+
+// finalResult builds a terminal result with the real exit code.
+func finalResult(body string, code int, newShell bool) ExecResult {
+	res := ExecResult{Status: StatusSuccess, ExitCode: code}
+	if code != 0 {
+		res.Status = StatusCommandFailed
+	}
+	return finishResult(res, body, newShell)
+}
+
 func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout time.Duration) ExecResult {
 	if ioTimeout <= 0 {
 		ioTimeout = DefaultIOTimeout
@@ -451,17 +548,29 @@ func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout tim
 
 	var s *session
 	var werr error
+	var newShell bool
 	for attempt := 0; ; attempt++ {
 		var serr error
-		s, serr = m.getSession(agentID, alias)
+		var fresh bool
+		s, fresh, serr = m.getSession(agentID, alias)
 		if serr != nil {
-			return ExecResult{Status: "error", Output: serr.Error(), HandleID: hid}
+			return ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: serr.Error()}
+		}
+		if live := m.liveJobFor(agentID, alias); live != "" {
+			return ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: fmt.Sprintf("session busy: handle %s still running on %q; poll it or call sms_ssh_interrupt first", live, alias)}
+		}
+		if attempt == 0 {
+			newShell = fresh || s.sessionID == ""
+		}
+		if s.sessionID == "" {
+			s.sessionID = uuid.NewString()
 		}
 		if !s.busy.CompareAndSwap(false, true) {
-			return ExecResult{Status: "error", Output: "session busy", HandleID: hid}
+			return ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: fmt.Sprintf("session busy on %q; poll the running handle or call sms_ssh_interrupt first", alias)}
 		}
 		// Reclaim the read stream from any background poll before draining, so a
-		// leftover poll cannot consume this command's output.
+		// leftover poll cannot consume this command's output. No live job exists
+		// at this point, so nothing is silently abandoned.
 		s.stopBackground()
 		s.readMu.Lock()
 		s.mu.Lock()
@@ -483,8 +592,9 @@ func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout tim
 		// reconnect once so the caller does not see a spurious failure.
 		s.busy.Store(false)
 		m.dropSession(agentID, alias)
+		newShell = true
 		if attempt > 0 {
-			return ExecResult{Status: "error", Output: werr.Error(), HandleID: hid}
+			return ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: werr.Error()}
 		}
 	}
 	defer s.readMu.Unlock()
@@ -499,29 +609,37 @@ func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout tim
 	buf := make([]byte, 32768)
 	lastData := time.Now()
 
+	annotate := func(res ExecResult) ExecResult {
+		res.HandleID = hid
+		res.SessionID = s.sessionID
+		res.NewSession = newShell
+		return res
+	}
+	promote := func(status string) ExecResult {
+		res := annotate(interimResult(status, finalizeOutput(out.String(), endMarker), newShell))
+		m.storeJobEx(hid, agentID, alias, command, res, s.sessionID, newShell)
+		m.claimJob(hid)
+		go m.pollBackground(s, s.beginBackground(), agentID, alias, hid, endMarker, out.String())
+		return res
+	}
+
 	for {
 		now := time.Now()
 		if !hardDeadline.IsZero() && now.After(hardDeadline) {
 			m.sendBreak(s)
-			res := ExecResult{Status: "runtime_timeout", Output: truncInline(finalizeOutput(out.String(), endMarker)), HandleID: hid}
-			m.storeJob(hid, agentID, alias, command, res)
-			m.claimJob(hid)
-			go m.pollBackground(s, s.beginBackground(), agentID, alias, hid, endMarker, out.String())
-			return res
+			return promote(StatusRuntimeTimeout)
 		}
 		if now.After(deadline) {
-			m.storeJob(hid, agentID, alias, command, ExecResult{Status: "running", Output: truncInline(finalizeOutput(out.String(), endMarker)), HandleID: hid})
-			m.claimJob(hid)
-			go m.pollBackground(s, s.beginBackground(), agentID, alias, hid, endMarker, out.String())
-			res, _ := m.pollOwned(hid, agentID)
-			return res
+			return promote(StatusRunning)
 		}
-		if now.Sub(lastData) > ioTimeout && out.Len() > 0 {
-			m.storeJob(hid, agentID, alias, command, ExecResult{Status: "running", Output: truncInline(finalizeOutput(out.String(), endMarker)), HandleID: hid})
-			m.claimJob(hid)
-			go m.pollBackground(s, s.beginBackground(), agentID, alias, hid, endMarker, out.String())
-			res, _ := m.pollOwned(hid, agentID)
-			return res
+		if now.Sub(lastData) > ioTimeout {
+			// Zero output for a full idle window: the command is most likely
+			// waiting on stdin (cat/read/ssh/sudo prompt). Say so explicitly
+			// instead of pretending it is a slow-but-working command.
+			if out.Len() == 0 {
+				return promote(StatusNoOutput)
+			}
+			return promote(StatusRunning)
 		}
 		remain := time.Until(deadline)
 		if !hardDeadline.IsZero() {
@@ -539,16 +657,13 @@ func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout tim
 			// already emitted the end marker, so prefer a parsed frame over
 			// reporting a bare transport error.
 			if body, code, ok := tryParseMarker(cleanOutput(out.String()), endMarker); ok {
-				res := ExecResult{Status: "success", ExitCode: code, Output: truncInline(body), HandleID: hid}
-				if code != 0 {
-					res.Status = "command_failed"
-				}
-				m.storeJob(hid, agentID, alias, command, res)
+				res := annotate(finalResult(body, code, newShell))
+				m.storeJobEx(hid, agentID, alias, command, res, s.sessionID, newShell)
 				m.dropSession(agentID, alias)
 				return res
 			}
 			m.dropSession(agentID, alias)
-			return ExecResult{Status: "error", Output: "session closed", HandleID: hid}
+			return ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: "session closed"}
 		}
 		if n > 0 {
 			lastData = time.Now()
@@ -559,11 +674,8 @@ func (m *Mux) Exec(agentID, alias, command string, ioTimeout, runtimeTimeout tim
 				out.Write(b[len(b)-MaxOutputBytes:])
 			}
 			if body, code, ok := tryParseMarker(cleanOutput(out.String()), endMarker); ok {
-				res := ExecResult{Status: "success", ExitCode: code, Output: truncInline(body), HandleID: hid}
-				if code != 0 {
-					res.Status = "command_failed"
-				}
-				m.storeJob(hid, agentID, alias, command, res)
+				res := annotate(finalResult(body, code, newShell))
+				m.storeJobEx(hid, agentID, alias, command, res, s.sessionID, newShell)
 				return res
 			}
 		}
@@ -585,6 +697,25 @@ func (m *Mux) pollBackground(s *session, stop chan struct{}, agentID, alias, hid
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
 
+	mkInterim := func(status, raw string) ExecResult {
+		res := interimResult(status, finalizeOutput(raw, endMarker), false)
+		res.HandleID = hid
+		if j, ok := m.jobs[hid]; ok {
+			res.SessionID = j.sessionID
+			res.NewSession = j.newSession
+		}
+		return res
+	}
+	mkFinal := func(body string, code int) ExecResult {
+		res := finalResult(body, code, false)
+		res.HandleID = hid
+		if j, ok := m.jobs[hid]; ok {
+			res.SessionID = j.sessionID
+			res.NewSession = j.newSession
+		}
+		return res
+	}
+
 	var out bytes.Buffer
 	out.WriteString(prefix)
 	timer := time.NewTimer(10 * time.Minute)
@@ -593,8 +724,9 @@ func (m *Mux) pollBackground(s *session, stop chan struct{}, agentID, alias, hid
 	for {
 		select {
 		case <-stop:
-			// A new Exec is taking the stream over; publish what we have.
-			m.finishJob(hid, ExecResult{Status: "running", Output: truncInline(finalizeOutput(out.String(), endMarker)), HandleID: hid})
+			// Should not happen under the new contract: Exec refuses while a
+			// live job exists. Kept as a safety net.
+			m.finishJob(hid, mkInterim(StatusRunning, out.String()))
 			return
 		default:
 		}
@@ -603,7 +735,7 @@ func (m *Mux) pollBackground(s *session, stop chan struct{}, agentID, alias, hid
 			if rerr.Error() == "timeout" {
 				// No data yet; re-check marker/timer.
 			} else {
-				m.finishJob(hid, ExecResult{Status: "error", Output: "session lost", HandleID: hid})
+				m.finishJob(hid, ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: "session lost", HandleID: hid})
 				return
 			}
 		}
@@ -616,16 +748,12 @@ func (m *Mux) pollBackground(s *session, stop chan struct{}, agentID, alias, hid
 			}
 		}
 		if body, code, ok := tryParseMarker(cleanOutput(out.String()), endMarker); ok {
-			res := ExecResult{Status: "success", ExitCode: code, Output: truncInline(body), HandleID: hid}
-			if code != 0 {
-				res.Status = "command_failed"
-			}
-			m.finishJob(hid, res)
+			m.finishJob(hid, mkFinal(body, code))
 			return
 		}
 		select {
 		case <-timer.C:
-			m.finishJob(hid, ExecResult{Status: "running", Output: truncInline(finalizeOutput(out.String(), endMarker)), HandleID: hid})
+			m.finishJob(hid, mkInterim(StatusRunning, out.String()))
 			return
 		default:
 		}
@@ -634,10 +762,18 @@ func (m *Mux) pollBackground(s *session, stop chan struct{}, agentID, alias, hid
 }
 
 func (m *Mux) storeJob(hid, agentID, alias, command string, res ExecResult) {
+	m.storeJobEx(hid, agentID, alias, command, res, res.SessionID, res.NewSession)
+}
+
+func (m *Mux) storeJobEx(hid, agentID, alias, command string, res ExecResult, sessionID string, newSession bool) {
 	m.jobsMu.Lock()
 	defer m.jobsMu.Unlock()
-	m.jobs[hid] = &job{id: hid, agentID: agentID, alias: alias, command: command, updatedAt: time.Now(), result: res, done: make(chan struct{})}
-	close(m.jobs[hid].done)
+	terminal := isTerminalStatus(res.Status)
+	done := make(chan struct{})
+	if terminal {
+		close(done)
+	}
+	m.jobs[hid] = &job{id: hid, agentID: agentID, alias: alias, command: command, updatedAt: time.Now(), terminal: terminal, done: done, result: res, sessionID: sessionID, newSession: newSession}
 }
 
 func (m *Mux) finishJob(hid string, res ExecResult) {
@@ -646,7 +782,24 @@ func (m *Mux) finishJob(hid string, res ExecResult) {
 	if j, ok := m.jobs[hid]; ok {
 		j.result = res
 		j.updatedAt = time.Now()
+		if isTerminalStatus(res.Status) && !j.terminal {
+			j.terminal = true
+			close(j.done)
+		}
 	}
+}
+
+// liveJobFor returns the handle of a non-terminal job owned by agentID on
+// alias, or "" if the server is free for a new command.
+func (m *Mux) liveJobFor(agentID, alias string) string {
+	m.jobsMu.Lock()
+	defer m.jobsMu.Unlock()
+	for _, j := range m.jobs {
+		if j.agentID == agentID && j.alias == alias && !j.terminal {
+			return j.id
+		}
+	}
+	return ""
 }
 
 func (m *Mux) ownsJob(hid, agentID string) bool {
@@ -677,7 +830,58 @@ func (m *Mux) pollOwned(hid, agentID string) (ExecResult, bool) {
 }
 
 func (m *Mux) Poll(hid, agentID string) (ExecResult, bool) {
-	return m.pollOwned(hid, agentID)
+	m.jobsMu.Lock()
+	defer m.jobsMu.Unlock()
+	j, ok := m.jobs[hid]
+	if !ok || j.agentID != agentID {
+		return ExecResult{}, false
+	}
+	return j.result, true
+}
+
+// PollWait blocks until the job reaches a terminal status or wait elapses.
+// It returns the latest snapshot; done is true only on a terminal status.
+func (m *Mux) PollWait(hid, agentID string, wait time.Duration) (ExecResult, bool, bool) {
+	deadline := time.Now().Add(wait)
+	m.jobsMu.Lock()
+	j, ok := m.jobs[hid]
+	if !ok || j.agentID != agentID {
+		m.jobsMu.Unlock()
+		return ExecResult{}, false, false
+	}
+	if j.terminal || isTerminalStatus(j.result.Status) {
+		res := j.result
+		m.jobsMu.Unlock()
+		return res, true, true
+	}
+	done := j.done
+	m.jobsMu.Unlock()
+	for {
+		remain := time.Until(deadline)
+		if remain <= 0 {
+			res, ok := m.Poll(hid, agentID)
+			return res, ok, false
+		}
+		if remain > 500*time.Millisecond {
+			remain = 500 * time.Millisecond
+		}
+		select {
+		case <-done:
+			res, ok := m.Poll(hid, agentID)
+			if !ok {
+				return ExecResult{}, false, false
+			}
+			if isTerminalStatus(res.Status) {
+				return res, true, true
+			}
+			m.jobsMu.Lock()
+			if j2, ok2 := m.jobs[hid]; ok2 && !j2.terminal {
+				done = j2.done
+			}
+			m.jobsMu.Unlock()
+		case <-time.After(remain):
+		}
+	}
 }
 
 func (m *Mux) sendBreak(s *session) {
@@ -694,15 +898,43 @@ func (m *Mux) Interrupt(agentID, alias, hid string) error {
 	if !ok {
 		return fmt.Errorf("no such session")
 	}
-	if hid != "" && !m.ownsJob(hid, agentID) {
-		return fmt.Errorf("unknown handle_id")
+	if hid != "" {
+		if !m.ownsJob(hid, agentID) {
+			return fmt.Errorf("unknown handle_id (expired or never issued)")
+		}
 	}
 	m.sendBreak(s)
 	return nil
 }
 
+func (m *Mux) HasSession(agentID, alias string) bool {
+	_, ok := m.lookupSession(agentID, alias)
+	return ok
+}
+
 func (m *Mux) CloseSession(agentID, alias string) {
+	m.abortJobs(agentID, alias)
 	m.dropSession(agentID, alias)
+}
+
+// abortJobs marks every live job on (agentID, alias) as aborted so a later poll
+// does not pretend the command is still running on a shell that no longer
+// exists. The marker is terminal and carries no handle (nothing to poll for).
+func (m *Mux) abortJobs(agentID, alias string) {
+	m.jobsMu.Lock()
+	defer m.jobsMu.Unlock()
+	for _, j := range m.jobs {
+		if j.agentID == agentID && j.alias == alias && !j.terminal {
+			j.terminal = true
+			j.result = ExecResult{Status: StatusError, ExitCode: InterimExitCode, Output: "aborted: shell closed by sms_ssh_close"}
+			j.updatedAt = time.Now()
+			select {
+			case <-j.done:
+			default:
+				close(j.done)
+			}
+		}
+	}
 }
 
 // CloseServerSessions drops every cached shell for alias so the next call
@@ -750,7 +982,7 @@ func (m *Mux) ListSessions() []map[string]string {
 	return out
 }
 
-func (m *Mux) SFTPRead(agentID, alias, path string) ([]byte, error) {
+func (m *Mux) SFTPRead(agentID, alias, path string, offset, limit int64) ([]byte, error) {
 	sv, err := m.st.GetServer(alias)
 	if err != nil {
 		return nil, err
@@ -774,13 +1006,25 @@ func (m *Mux) SFTPRead(agentID, alias, path string) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	lim := io.LimitReader(f, MaxSFTPBytes+1)
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > 0 {
+		if _, err := f.Seek(offset, io.SeekStart); err != nil {
+			return nil, err
+		}
+	}
+	max := int64(MaxSFTPBytes)
+	if limit > 0 && limit < max {
+		max = limit
+	}
+	lim := io.LimitReader(f, max+1)
 	b, err := io.ReadAll(lim)
 	if err != nil {
 		return nil, err
 	}
-	if len(b) > MaxSFTPBytes {
-		return nil, fmt.Errorf("file too large (>2MB)")
+	if int64(len(b)) > max {
+		return nil, fmt.Errorf("slice too large (>%d bytes); use a smaller limit", max)
 	}
 	return b, nil
 }
@@ -942,7 +1186,7 @@ func buildWrapped(endMarker, command string) string {
 	// command substitution. The EXIT trap covers commands that call exit, which
 	// terminates the shell; the session layer rebuilds on the next call.
 	trap := "trap '__SMS_TRC=$?; echo; echo \"$E:$__SMS_TRC\"; echo' EXIT; "
-	payload := "C=$(echo " + enc + "|base64 -d); " + trap + "echo \"$S\"; eval \"$C\" 2>&1; __SMS_RC=$?; trap - EXIT; echo; echo \"$E:$__SMS_RC\"; echo\n"
+	payload := "C=$(echo " + enc + "|base64 -d); " + trap + "echo \"$S\"; eval \"$C\" 2>&1; __SMS_RC=$?; trap - EXIT; printf '\\n__SMS_CWD__'; pwd; echo; echo \"$E:$__SMS_RC\"; echo\n"
 	return "echo; set +e; " + startVar + payload
 }
 
@@ -1012,7 +1256,8 @@ func tryParseMarker(text, endMarker string) (string, int, bool) {
 					}
 					body += prefix
 				}
-				return stripANSI(strings.Trim(body, "\r\n ")), code, true
+				body = stripANSI(strings.Trim(body, "\r\n "))
+				return stripCwdMarker(body), code, true
 			}
 			bodyLines = append(bodyLines, t)
 		}
@@ -1059,12 +1304,16 @@ func finalizeOutput(raw, endMarker string) string {
 	return out
 }
 
-func truncInline(s string) string {
+func truncInline(s string) (string, bool) {
 	r := []rune(s)
-	if len(r) <= MaxInlineBytes {
-		return s
+	if len(r) <= MaxInlineRunes {
+		return s, false
 	}
-	return string(r[len(r)-MaxInlineBytes:])
+	return string(r[:MaxInlineRunes]), true
+}
+
+func truncTotal(s string) int {
+	return len([]rune(cleanOutput(s)))
 }
 
 func minDur(a, b time.Duration) time.Duration {

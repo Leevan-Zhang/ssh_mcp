@@ -55,6 +55,16 @@ type Agent struct {
 	LastActionAt string `json:"last_action_at"`
 }
 
+type VisibleServer struct {
+	Alias     string `json:"alias"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Username  string `json:"username"`
+	AuthType  string `json:"auth_type"`
+	AllowExec bool   `json:"allow_exec"`
+	AllowSFTP bool   `json:"allow_sftp"`
+}
+
 type Grant struct {
 	AgentID     string `json:"agent_id"`
 	ServerAlias string `json:"server_alias"`
@@ -301,6 +311,48 @@ func (s *Store) DeleteServer(alias string) error {
 	return tx.Commit()
 }
 
+func (s *Store) ListServers() ([]Server, error) {
+	rows, err := s.db.Query(`SELECT alias,host,port,username,auth_type,created_at FROM servers ORDER BY alias`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Server
+	for rows.Next() {
+		var sv Server
+		if err := rows.Scan(&sv.Alias, &sv.Host, &sv.Port, &sv.Username, &sv.AuthType, &sv.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, sv)
+	}
+	return out, rows.Err()
+}
+
+// VisibleServers returns the servers the agent may address, each with its
+// effective permissions. Servers without a grant row are omitted entirely —
+// the agent must use sms_list_servers to discover names, so omission (not a
+// name leak) is the correct unknown-server signal.
+func (s *Store) VisibleServers(agentID string) ([]VisibleServer, error) {
+	rows, err := s.db.Query(`SELECT s.alias,s.host,s.port,s.username,s.auth_type,g.allow_exec,g.allow_sftp
+		FROM servers s JOIN grants g ON g.server_alias=s.alias AND g.agent_id=? ORDER BY s.alias`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []VisibleServer
+	for rows.Next() {
+		var v VisibleServer
+		var ex, sf int
+		if err := rows.Scan(&v.Alias, &v.Host, &v.Port, &v.Username, &v.AuthType, &ex, &sf); err != nil {
+			return nil, err
+		}
+		v.AllowExec = ex == 1
+		v.AllowSFTP = sf == 1
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) GetServer(alias string) (*ServerWithSecret, error) {
 	row := s.db.QueryRow(`SELECT alias,host,port,username,auth_type,secret_blob,created_at FROM servers WHERE alias=?`, alias)
 	var sv ServerWithSecret
@@ -318,23 +370,6 @@ func (s *Store) GetServer(alias string) (*ServerWithSecret, error) {
 	}
 	sv.Secret = string(pt)
 	return &sv, nil
-}
-
-func (s *Store) ListServers() ([]Server, error) {
-	rows, err := s.db.Query(`SELECT alias,host,port,username,auth_type,created_at FROM servers ORDER BY alias`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Server
-	for rows.Next() {
-		var sv Server
-		if err := rows.Scan(&sv.Alias, &sv.Host, &sv.Port, &sv.Username, &sv.AuthType, &sv.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, sv)
-	}
-	return out, rows.Err()
 }
 
 func (s *Store) RegisterAgent(name string) (id, secret, envelope string, err error) {
@@ -504,7 +539,10 @@ func (s *Store) CheckGrant(agentID, alias string, sftp bool) error {
 	var ex, sf int
 	err := s.db.QueryRow(`SELECT allow_exec,allow_sftp FROM grants WHERE agent_id=? AND server_alias=?`, agentID, alias).Scan(&ex, &sf)
 	if err != nil {
-		return fmt.Errorf("no access to server %q", alias)
+		if s.HasServer(alias) {
+			return fmt.Errorf("no access to server %q", alias)
+		}
+		return fmt.Errorf("unknown server %q (use sms_list_servers to see available servers)", alias)
 	}
 	if sftp {
 		if sf != 1 {
