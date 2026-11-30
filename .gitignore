@@ -7,3 +7,9 @@ test-results/
 .vscode/
 .commandcode/
 .worktrees/
+
+# AOCI 认知文件
+.aoci/
+**/aoci*
+**/AGENTS.md
+.gitattributes
