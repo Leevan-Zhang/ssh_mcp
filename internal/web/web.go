@@ -61,6 +61,14 @@ type AgentRow struct {
 	ActionText string
 }
 
+// GrantRow decorates a stored grant with the owning agent's name so the
+// grants table never renders a naked UUID.
+type GrantRow struct {
+	store.Grant
+	AgentName   string
+	AgentStatus string
+}
+
 // onlineWindow is how recently an agent must have called the MCP endpoint to
 // count as connected. Streamable HTTP clients are request/response only, so a
 // session id alone says nothing about liveness.
@@ -80,7 +88,7 @@ type Handler struct {
 
 func New(st *store.Store, mux *sshmux.Mux, base string) *Handler {
 	h := &Handler{st: st, mux: mux, tpl: map[string]*template.Template{}, sess: map[string]*sessionEntry{}, base: base, stopCh: make(chan struct{})}
-	for _, p := range []string{"overview", "servers", "agents", "sessions", "backup"} {
+	for _, p := range []string{"overview", "servers", "agents", "grant", "sessions", "backup"} {
 		h.tpl[p] = template.Must(template.ParseFS(assets, "templates/layout.html", "templates/"+p+".html"))
 	}
 	h.tpl["setup"] = template.Must(template.ParseFS(assets, "templates/setup.html"))
@@ -420,6 +428,10 @@ func (h *Handler) agents(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if id := r.URL.Query().Get("grant"); id != "" {
+		h.grantPage(w, r, id)
+		return
+	}
 	if id := r.URL.Query().Get("download"); id != "" {
 		h.downloadAgentJSON(w, r, id)
 		return
@@ -427,12 +439,15 @@ func (h *Handler) agents(w http.ResponseWriter, r *http.Request) {
 	if f := h.takeAgentFlash(r); f != nil {
 		data["Flash"] = f
 	}
+	if m := r.URL.Query().Get("msg"); m != "" {
+		data["Msg"] = m
+	}
 	rows, err := h.agentRows()
 	if err != nil {
 		data["Msg"] = "读取 Agent 失败：" + err.Error()
 	}
 	data["Agents"] = rows
-	data["Grants"], _ = h.st.ListGrants()
+	data["Grants"] = h.grantRows(rows)
 	h.tpl["agents"].ExecuteTemplate(w, "layout", data)
 }
 
@@ -454,6 +469,57 @@ func (h *Handler) agentRows() ([]AgentRow, error) {
 		rows = append(rows, row)
 	}
 	return rows, nil
+}
+
+// grantRows decorates grants with the owning agent's name and status.
+// Grants normally cannot outlive their agent (deletes cascade), but imported
+// or hand-edited rows fall back to the raw id so the table stays readable.
+func (h *Handler) grantRows(agents []AgentRow) []GrantRow {
+	grants, _ := h.st.ListGrants()
+	byID := make(map[string]store.Agent, len(agents))
+	for _, a := range agents {
+		byID[a.ID] = a.Agent
+	}
+	rows := make([]GrantRow, 0, len(grants))
+	for _, g := range grants {
+		row := GrantRow{Grant: g, AgentName: g.AgentID, AgentStatus: "unknown"}
+		if a, ok := byID[g.AgentID]; ok {
+			row.AgentName, row.AgentStatus = a.Name, a.Status
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// grantPage renders the permission matrix for one agent: every configured
+// server with exec/sftp checkboxes prefilled from the current grants.
+func (h *Handler) grantPage(w http.ResponseWriter, r *http.Request, agentID string) {
+	a, err := h.st.GetAgent(agentID)
+	if err != nil {
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("Agent 不存在或已删除"), http.StatusSeeOther)
+		return
+	}
+	servers, err := h.st.ListServers()
+	if err != nil {
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("读取服务器失败："+err.Error()), http.StatusSeeOther)
+		return
+	}
+	grants, err := h.st.ListGrants()
+	if err != nil {
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("读取授权失败："+err.Error()), http.StatusSeeOther)
+		return
+	}
+	grantMap := map[string]store.Grant{}
+	for _, g := range grants {
+		if g.AgentID == agentID {
+			grantMap[g.ServerAlias] = g
+		}
+	}
+	csrf, _ := h.authed(r)
+	h.tpl["grant"].ExecuteTemplate(w, "layout", map[string]any{
+		"Title": "授权管理", "Active": "agents", "Agent": *a, "Servers": servers,
+		"GrantMap": grantMap, "CSRF": csrf, "Msg": r.URL.Query().Get("msg"),
+	})
 }
 
 func (h *Handler) downloadAgentJSON(w http.ResponseWriter, r *http.Request, id string) {
@@ -522,12 +588,59 @@ func (h *Handler) grants(w http.ResponseWriter, r *http.Request) {
 	if !h.checkCSRF(w, r) {
 		return
 	}
-	if r.FormValue("op") == "del" {
-		_ = h.st.DeleteGrant(r.FormValue("agent_id"), r.FormValue("server"))
-	} else {
-		_ = h.st.SetGrant(r.FormValue("agent_id"), r.FormValue("server"), true, true)
+	switch r.FormValue("op") {
+	case "del":
+		if err := h.st.DeleteGrant(r.FormValue("agent_id"), r.FormValue("server")); err != nil {
+			http.Redirect(w, r, "/ui/agents?msg="+urlQ("移除授权失败："+err.Error()), http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("已移除授权"), http.StatusSeeOther)
+	case "save":
+		h.saveGrants(w, r)
+	default:
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("未知操作"), http.StatusSeeOther)
 	}
-	http.Redirect(w, r, "/ui/agents", http.StatusSeeOther)
+}
+
+// saveGrants applies the full desired matrix from the grant page: a checked
+// box grants the operation, a row with both boxes cleared revokes that
+// server's grant.
+func (h *Handler) saveGrants(w http.ResponseWriter, r *http.Request) {
+	agentID := r.FormValue("agent_id")
+	if _, err := h.st.GetAgent(agentID); err != nil {
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("保存失败：Agent 不存在或已删除"), http.StatusSeeOther)
+		return
+	}
+	aliases := r.Form["servers"]
+	if len(aliases) == 0 {
+		http.Redirect(w, r, "/ui/agents?msg="+urlQ("保存失败：请求中没有服务器列表"), http.StatusSeeOther)
+		return
+	}
+	var fails []string
+	for _, alias := range aliases {
+		ex := r.FormValue("exec-"+alias) == "on"
+		sf := r.FormValue("sftp-"+alias) == "on"
+		var err error
+		switch {
+		case ex && sf:
+			err = h.st.SetGrant(agentID, alias, true, true)
+		case ex:
+			err = h.st.SetGrant(agentID, alias, true, false)
+		case sf:
+			err = h.st.SetGrant(agentID, alias, false, true)
+		default:
+			err = h.st.DeleteGrant(agentID, alias)
+		}
+		if err != nil {
+			fails = append(fails, alias+"："+err.Error())
+		}
+	}
+	back := "/ui/agents?grant=" + urlQ(agentID) + "&msg="
+	if len(fails) > 0 {
+		http.Redirect(w, r, back+urlQ("部分保存失败："+strings.Join(fails, "；")), http.StatusSeeOther)
+		return
+	}
+	http.Redirect(w, r, back+urlQ("已保存授权"), http.StatusSeeOther)
 }
 
 func (h *Handler) sessions(w http.ResponseWriter, r *http.Request) {

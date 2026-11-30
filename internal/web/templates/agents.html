@@ -30,7 +30,7 @@
 <td>{{if ne .Status "active"}}<span class="pill dim">不可用</span>{{else if .Online}}<span class="pill ok">已连接</span>{{else}}<span class="pill dim">未连接</span>{{end}}</td>
 <td>{{.SeenText}}</td>
 <td>{{.ActionText}}</td>
-<td><div class="opsrow">{{if eq .Status "active"}}<form class="inline" method="post" action="/ui/agents">
+<td><div class="opsrow"><a class="btn ghost sm" href="/ui/agents?grant={{.ID}}">授权</a>{{if eq .Status "active"}}<form class="inline" method="post" action="/ui/agents">
 <input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input type="hidden" name="op" value="disable">
 <input type="hidden" name="id" value="{{.ID}}">
@@ -52,10 +52,9 @@
 </table>
 </div>
 </div>
-<div class="grid2">
 <div class="panel">
 <h3>新建 Agent</h3>
-<p class="sub">一个 Agent 对应一个调用方，信封即它的登录凭证。</p>
+<p class="sub">一个 Agent 对应一个调用方，信封即它的登录凭证。创建后在列表行点「授权」配置它能访问的服务器。</p>
 <form class="grid" method="post" action="/ui/agents">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
 <label class="f"><b>名称</b><input name="name" placeholder="如 claude-mac" required></label>
@@ -63,19 +62,8 @@
 </form>
 </div>
 <div class="panel">
-<h3>授权</h3>
-<p class="sub">允许某个 Agent 对某台服务器用 exec / sftp，默认两者全开。</p>
-<form class="grid" method="post" action="/ui/grants">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label class="f"><b>Agent ID</b><input name="agent_id" placeholder="粘贴上方 ID"></label>
-<label class="f"><b>服务器别名</b><input name="server" placeholder="如 prod-db"></label>
-<div><button class="btn" type="submit">允许 exec + sftp</button></div>
-</form>
-</div>
-</div>
-<div class="panel">
 <h3>当前授权</h3>
-<p class="sub">删服务器或删 Agent 时，对应授权会自动清理。</p>
+<p class="sub">删服务器或删 Agent 时，对应授权会自动清理；点 Agent 行的「授权」按钮可精细调整 exec / sftp。</p>
 <div class="table-wrap">
 <table>
 <thead>
@@ -88,7 +76,7 @@
 </tr>
 </thead>
 <tbody>{{range .Grants}}<tr>
-<td><span class="id">{{.AgentID}}</span></td>
+<td>{{.AgentName}} {{if eq .AgentStatus "active"}}<span class="pill ok">启用中</span>{{else if eq .AgentStatus "disabled"}}<span class="pill warn">已禁用</span>{{else}}<span class="pill dim">未知</span>{{end}}</td>
 <td><code>{{.ServerAlias}}</code></td>
 <td>{{if .AllowExec}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
 <td>{{if .AllowSFTP}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
@@ -100,7 +88,7 @@
 <button class="btn ghost sm" type="submit">移除</button>
 </form></td>
 </tr>{{else}}<tr>
-<td colspan="5"><div class="empty">暂无授权，先在上面授权。</div></td>
+<td colspan="5"><div class="empty">暂无授权，点上方 Agent 行的「授权」按钮开始配置。</div></td>
 </tr>{{end}}</tbody>
 </table>
 </div>

@@ -125,9 +125,11 @@ func TestE2EBasic(t *testing.T) {
 	if csrfA == "" {
 		t.Fatalf("no csrf on agents page: %.500s", agentsHTML)
 	}
-	agentOut := wgetBody(t, env, lg,
+	agentHdr := wgetHeaders(t, env, lg,
 		"csrf="+csrfA+"&name=e2e-agent",
 		[]string{sessCookie}, "http://localhost:8080/ui/agents")
+	lg.Log("create agent -> %.300s", agentHdr)
+	agentOut := wgetBody(t, env, lg, "", []string{sessCookie}, "http://localhost:8080/ui/agents")
 	lg.WriteArtifact("agent-page.html", []byte(agentOut))
 	agentID, envelope := parseEnvelope(agentOut)
 	lg.Log("agentID=%s envelopeLen=%d", agentID, len(envelope))
@@ -137,7 +139,7 @@ func TestE2EBasic(t *testing.T) {
 
 	lg.Log("== grant exec+sftp ==")
 	grantHdr := wgetHeaders(t, env, lg,
-		"csrf="+csrfA+"&agent_id="+agentID+"&server=e2e-sshd",
+		"csrf="+csrfA+"&op=save&agent_id="+agentID+"&servers=e2e-sshd&exec-e2e-sshd=on&sftp-e2e-sshd=on",
 		[]string{sessCookie}, "http://localhost:8080/ui/grants")
 	lg.Log("grant -> %.300s", grantHdr)
 
