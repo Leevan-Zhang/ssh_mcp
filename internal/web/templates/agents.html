@@ -10,6 +10,7 @@
 <a class="btn sm" href="/ui/agents?download={{.Flash.ID}}">下载 agent.json</a>
 <pre>{{.Flash.Credential}}</pre>
 <p class="muted">凭证仅在本页显示一次，刷新后不再出现；导入导出恢复后需重新下发信封。</p>{{end}}</div>{{end}}<div class="panel">
+<div class="table-wrap">
 <table id="agent-table">
 <thead>
 <tr>
@@ -50,6 +51,7 @@
 </tr>{{end}}</tbody>
 </table>
 </div>
+</div>
 <div class="grid2">
 <div class="panel">
 <h3>新建 Agent</h3>
@@ -74,6 +76,7 @@
 <div class="panel">
 <h3>当前授权</h3>
 <p class="sub">删服务器或删 Agent 时，对应授权会自动清理。</p>
+<div class="table-wrap">
 <table>
 <thead>
 <tr>
@@ -100,4 +103,5 @@
 <td colspan="5"><div class="empty">暂无授权，先在上面授权。</div></td>
 </tr>{{end}}</tbody>
 </table>
+</div>
 </div>{{end}}
