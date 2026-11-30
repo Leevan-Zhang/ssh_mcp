@@ -30,9 +30,22 @@ jobs:
         with:
           merge-multiple: true
           path: dist
+      - name: Prepare title and notes
+        run: |
+          echo "RELEASE_TITLE=$(echo "${GITHUB_REF_NAME#v}" | tr '-' ' ')" >> "$GITHUB_ENV"
+          {
+            echo "### Downloads"
+            echo
+            for f in dist/sms-*; do
+              n=$(basename "$f")
+              echo "- \`$n\` — [直接下载](https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${n})"
+            done
+          } > release-notes.md
       - uses: softprops/action-gh-release@v2
         with:
-          name: ${{ github.ref_name }}
+          name: ${{ env.RELEASE_TITLE }}
+          body_path: release-notes.md
           files: dist/sms-*
+          overwrite_files: true
           prerelease: true
           generate_release_notes: true
