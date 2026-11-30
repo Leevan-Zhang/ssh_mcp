@@ -46,6 +46,5 @@ jobs:
           name: ${{ env.RELEASE_TITLE }}
           body_path: release-notes.md
           files: dist/sms-*
-          overwrite_files: true
           prerelease: true
           generate_release_notes: true
