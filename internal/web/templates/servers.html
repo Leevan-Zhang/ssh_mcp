@@ -1,1 +1,73 @@
-{{define "content"}}<div class="pagehead"><div><h2>服务器</h2><p>录入要被 Agent 操作的机器，点编辑可改地址 / 凭据，删除会连带清理授权。</p></div><div class="toolbar"><input class="search" data-filter-table="#server-table" placeholder="搜索别名 / 地址 / 用户"></div></div>{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}{{if .TestResult}}<div class="alert ok">{{.TestResult}}</div>{{end}}<div class="panel"><div class="table-wrap"><table id="server-table"><thead><tr><th>别名</th><th>地址</th><th>用户</th><th>认证</th><th>操作</th></tr></thead><tbody>{{range .Servers}}<tr><td><code>{{.Alias}}</code></td><td>{{.Host}}:{{.Port}}</td><td>{{.Username}}</td><td>{{if eq .AuthType "key"}}<span class="pill dim">密钥</span>{{else}}<span class="pill dim">密码</span>{{end}}</td><td><div class="opsrow"><a class="btn ghost sm" href="/ui/servers?edit={{.Alias}}">编辑</a><form class="inline" method="post" action="/ui/servers"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="test"><input type="hidden" name="alias" value="{{.Alias}}"><button class="btn ghost sm" type="submit">连接测试</button></form><form class="inline" method="post" action="/ui/servers" onsubmit="return confirm('删除 {{.Alias}}？授权会一并清理')"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="op" value="del"><input type="hidden" name="alias" value="{{.Alias}}"><button class="btn danger sm" type="submit">删除</button></form></div></td></tr>{{else}}<tr><td colspan="5"><div class="empty">还没有服务器，先在下面录入第一台。</div></td></tr>{{end}}</tbody></table></div></div><div class="panel"><h3>{{if .Edit}}编辑 {{.Edit.Alias}}{{else}}新增服务器{{end}}</h3><p class="sub">别名是 Agent 侧引用的唯一键。私钥原文只存服务端，Agent 永远看不到。</p><form class="grid" method="post" action="/ui/servers"><input type="hidden" name="csrf" value="{{.CSRF}}">{{if .Edit}}<input type="hidden" name="op" value="update"><input type="hidden" name="alias" value="{{.Edit.Alias}}">{{end}}<div class="row"><label class="f"><b>别名</b>{{if .Edit}}<input name="alias" value="{{.Edit.Alias}}" readonly>{{else}}<input name="alias" placeholder="如 prod-db" required>{{end}}</label><label class="f"><b>端口</b><input name="port" value="{{if .Edit}}{{.Edit.Port}}{{else}}22{{end}}"></label></div><label class="f"><b>主机</b><input name="host" placeholder="IP 或域名" value="{{if .Edit}}{{.Edit.Host}}{{end}}" required></label><label class="f"><b>用户名</b><input name="username" placeholder="如 root" value="{{if .Edit}}{{.Edit.Username}}{{end}}" required></label><div class="row"><label class="f"><b>认证方式</b><select name="auth_type"><option value="password"{{if and .Edit (eq .Edit.AuthType "password")}} selected{{end}}>密码</option><option value="key"{{if and .Edit (eq .Edit.AuthType "key")}} selected{{end}}>私钥</option></select></label></div><label class="f"><b>密码或私钥原文</b><textarea name="secret" rows="3" placeholder="{{if .Edit}}留空则保持原密码 / 私钥不变{{else}}密码明文或 -----BEGIN 开头的私钥{{end}}"></textarea></label><div class="opsrow"><button class="btn" type="submit">{{if .Edit}}保存修改{{else}}保存服务器{{end}}</button>{{if .Edit}}<a class="btn ghost" href="/ui/servers">取消编辑</a>{{end}}</div></form></div>{{end}}
+{{define "content"}}<div class="fade">
+<div class="pagehead">
+  <div>
+    <h2>服务器</h2>
+    <p>录入要被 Agent 操作的机器，点编辑可改地址 / 凭据，删除会连带清理授权。</p>
+  </div>
+  <div class="toolbar">
+    <input class="search" data-filter-table="#server-table" placeholder="搜索别名 / 地址 / 用户">
+  </div>
+</div>
+
+{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}
+{{if .TestResult}}<div class="alert ok">{{.TestResult}}</div>{{end}}
+
+<div class="panel">
+  <div class="table-wrap">
+    <table id="server-table">
+      <thead><tr><th>别名</th><th>地址</th><th>用户</th><th>认证</th><th>操作</th></tr></thead>
+      <tbody>{{range .Servers}}<tr>
+        <td><code>{{.Alias}}</code></td>
+        <td>{{.Host}}:{{.Port}}</td>
+        <td>{{.Username}}</td>
+        <td>{{if eq .AuthType "key"}}<span class="pill dim">密钥</span>{{else}}<span class="pill dim">密码</span>{{end}}</td>
+        <td><div class="opsrow">
+          <a class="btn glass sm" href="/ui/servers?edit={{.Alias}}">编辑</a>
+          <form class="inline" method="post" action="/ui/servers">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="op" value="test">
+            <input type="hidden" name="alias" value="{{.Alias}}">
+            <button class="btn glass sm" type="submit">连接测试</button>
+          </form>
+          <form class="inline" method="post" action="/ui/servers" onsubmit="return confirm('删除 {{.Alias}}？授权会一并清理')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="op" value="del">
+            <input type="hidden" name="alias" value="{{.Alias}}">
+            <button class="btn danger sm" type="submit">删除</button>
+          </form>
+        </div></td>
+      </tr>{{else}}<tr><td colspan="5"><div class="empty"><b>还没有服务器</b>先在下方录入第一台机器。</div></td></tr>{{end}}</tbody>
+    </table>
+  </div>
+</div>
+
+<div class="panel">
+  <h3>{{if .Edit}}编辑 {{.Edit.Alias}}{{else}}新增服务器{{end}}</h3>
+  <p class="sub">别名是 Agent 侧引用的唯一键。私钥原文只存服务端，Agent 永远看不到。</p>
+  <form class="grid" method="post" action="/ui/servers">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{if .Edit}}<input type="hidden" name="op" value="update"><input type="hidden" name="alias" value="{{.Edit.Alias}}">{{end}}
+    <div class="row">
+      <label class="f"><b>别名</b>
+        {{if .Edit}}<input name="alias" value="{{.Edit.Alias}}" readonly>{{else}}<input name="alias" placeholder="如 prod-db" required>{{end}}
+      </label>
+      <label class="f"><b>端口</b><input name="port" value="{{if .Edit}}{{.Edit.Port}}{{else}}22{{end}}"></label>
+    </div>
+    <label class="f"><b>主机</b><input name="host" placeholder="IP 或域名" value="{{if .Edit}}{{.Edit.Host}}{{end}}" required></label>
+    <label class="f"><b>用户名</b><input name="username" placeholder="如 root" value="{{if .Edit}}{{.Edit.Username}}{{end}}" required></label>
+    <div class="f"><b>认证方式</b>
+      <div class="seg">
+        <label><input type="radio" name="auth_type" value="password"{{if or (not .Edit) (and .Edit (eq .Edit.AuthType "password"))}} checked{{end}}><span>密码</span></label>
+        <label><input type="radio" name="auth_type" value="key"{{if and .Edit (eq .Edit.AuthType "key")}} checked{{end}}><span>私钥</span></label>
+      </div>
+    </div>
+    <label class="f"><b>密码或私钥原文</b>
+      <textarea name="secret" rows="3" placeholder="{{if .Edit}}留空则保持原密码 / 私钥不变{{else}}密码明文或 -----BEGIN 开头的私钥{{end}}"></textarea>
+    </label>
+    <div class="opsrow">
+      <button class="btn" type="submit">{{if .Edit}}保存修改{{else}}保存服务器{{end}}</button>
+      {{if .Edit}}<a class="btn glass" href="/ui/servers">取消编辑</a>{{end}}
+    </div>
+  </form>
+</div>
+</div>{{end}}

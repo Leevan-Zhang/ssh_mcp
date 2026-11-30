@@ -1,1 +1,58 @@
-{{define "layout"}}<!doctype html><html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SMS · {{.Title}}</title><link rel="stylesheet" href="/ui/static/style.css?v=2"></head><body><div class="layout"><nav class="side"><div class="brand"><div class="logo">S</div><div><b>SMS 控制台</b><span>SSH MCP Server</span></div></div><a class="navitem {{if eq .Active "overview"}}active{{end}}" href="/ui/"><span class="dot"></span><span class="lbl">概览</span></a><a class="navitem {{if eq .Active "servers"}}active{{end}}" href="/ui/servers"><span class="dot"></span><span class="lbl">服务器</span></a><a class="navitem {{if eq .Active "agents"}}active{{end}}" href="/ui/agents"><span class="dot"></span><span class="lbl">Agent 与授权</span></a><a class="navitem {{if eq .Active "sessions"}}active{{end}}" href="/ui/sessions"><span class="dot"></span><span class="lbl">会话与审计</span></a><a class="navitem {{if eq .Active "backup"}}active{{end}}" href="/ui/backup"><span class="dot"></span><span class="lbl">导入导出</span></a><div class="navfoot"><form class="inline" method="post" action="/ui/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="btn ghost sm" type="submit" style="width:100%;justify-content:center">退出登录</button></form></div></nav><main>{{template "content" .}}</main></div><script>document.querySelectorAll('[data-filter-table]').forEach(function(input){var sel=input.getAttribute('data-filter-table');var tb=document.querySelector(sel);if(!tb)return;input.addEventListener('input',function(){var q=input.value.trim().toLowerCase();tb.querySelectorAll('tbody tr').forEach(function(tr){tr.style.display=tr.innerText.toLowerCase().indexOf(q)>=0?'':'none'})})});</script></body></html>{{end}}
+{{define "layout"}}<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SMS · {{.Title}}</title>
+<link rel="icon" type="image/svg+xml" href="/ui/static/favicon.svg?v=2">
+<link rel="stylesheet" href="/ui/static/style.css?v=4">
+</head>
+<body>
+<div class="bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+
+<div class="m-topbar">
+  <div class="m-brand"><span class="logo sm">S</span><b>SMS 控制台</b></div>
+  <form class="inline" method="post" action="/ui/logout">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="btn glass sm" type="submit">退出</button>
+  </form>
+</div>
+
+<div class="layout">
+  <nav class="side">
+    <div class="brand">
+      <span class="logo">S</span>
+      <div class="bt"><b>SMS 控制台</b><span>SSH MCP Server</span></div>
+    </div>
+    <a class="navitem {{if eq .Active "overview"}}active{{end}}" href="/ui/">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>
+      <span class="lbl-f">概览</span><span class="lbl-s">概览</span>
+    </a>
+    <a class="navitem {{if eq .Active "servers"}}active{{end}}" href="/ui/servers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>
+      <span class="lbl-f">服务器</span><span class="lbl-s">服务器</span>
+    </a>
+    <a class="navitem {{if eq .Active "agents"}}active{{end}}" href="/ui/agents">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="10" r="3"/><path d="M6.2 18.2c1.2-2.2 3.3-3.4 5.8-3.4s4.6 1.2 5.8 3.4"/></svg>
+      <span class="lbl-f">Agent 与授权</span><span class="lbl-s">Agent</span>
+    </a>
+    <a class="navitem {{if eq .Active "sessions"}}active{{end}}" href="/ui/sessions">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="m7.5 9.5 2.5 2.5-2.5 2.5M12.5 15h4"/></svg>
+      <span class="lbl-f">会话与审计</span><span class="lbl-s">会话</span>
+    </a>
+    <a class="navitem {{if eq .Active "backup"}}active{{end}}" href="/ui/backup">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4.5v9m0 0-3-3m3 3 3-3"/><path d="M16 19.5v-9m0 0-3 3m3-3 3 3"/></svg>
+      <span class="lbl-f">导入导出</span><span class="lbl-s">备份</span>
+    </a>
+    <div class="navfoot">
+      <form class="inline" method="post" action="/ui/logout">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <button class="btn glass sm" type="submit">退出登录</button>
+      </form>
+    </div>
+  </nav>
+  <main>{{template "content" .}}</main>
+</div>
+<script src="/ui/static/app.js?v=1"></script>
+</body>
+</html>{{end}}

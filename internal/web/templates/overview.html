@@ -1,1 +1,74 @@
-{{define "content"}}<div class="pagehead"><div><h2>概览</h2><p>服务状态、资产规模与今日执行量，一眼看清网关是否健康。</p></div><div class="toolbar"><a class="btn sm" href="/ui/servers">添加服务器</a><a class="btn ghost sm" href="/ui/agents">新建 Agent</a></div></div><div class="cards"><div class="card"><b>{{.Stats.Servers}}</b><span>服务器</span></div><div class="card"><b>{{.Stats.Agents}}</b><span>Agent</span></div><div class="card"><b>{{.Stats.Sessions}}</b><span>活跃会话</span></div><div class="card"><b>{{.Stats.TodayCmds}}</b><span>今日命令</span></div></div><div class="grid2"><div class="panel"><h3>MCP 接入</h3><p class="sub">Agent 通过下面这个地址连接网关，请求头携带身份。</p><dl class="kv"><dt>网关地址</dt><dd>{{.BaseURL}}/mcp</dd><dt>身份头</dt><dd>X-Agent-ID</dd><dt>凭证头</dt><dd>Authorization: Bearer &lt;envelope&gt;</dd></dl></div><div class="panel"><h3>快速开始</h3><p class="sub">三步把一台机器交出去：录入服务器 → 创建 Agent → 授权 exec / sftp。</p><div class="opsrow"><a class="btn ghost sm" href="/ui/servers">1 · 录入服务器</a><a class="btn ghost sm" href="/ui/agents">2 · 创建 Agent</a><a class="btn ghost sm" href="/ui/backup">3 · 备份</a></div><p class="muted">导入导出恢复后需重新下发信封，secret 不可逆。</p></div></div>{{end}}
+{{define "content"}}<div class="fade">
+<div class="pagehead">
+  <div>
+    <h2>概览</h2>
+    <p>服务状态、资产规模与今日执行量，一眼看清网关是否健康。</p>
+  </div>
+  <div class="toolbar">
+    <a class="btn glass" href="/ui/agents">新建 Agent</a>
+    <a class="btn" href="/ui/servers">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      添加服务器
+    </a>
+  </div>
+</div>
+
+<div class="cards">
+  <div class="card">
+    <span class="ic blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3.5" y="4" width="17" height="7" rx="2"/><rect x="3.5" y="13" width="17" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg></span>
+    <div><span class="num">{{.Stats.Servers}}</span><span class="lab">服务器</span></div>
+  </div>
+  <div class="card">
+    <span class="ic purple"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="8" r="3.5"/><path d="M5 19.5c1.4-3 4-4.5 7-4.5s5.6 1.5 7 4.5"/></svg></span>
+    <div><span class="num">{{.Stats.Agents}}</span><span class="lab">Agent</span></div>
+  </div>
+  <div class="card">
+    <span class="ic green"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="16" rx="3"/><path d="m7.5 9.5 2.5 2.5-2.5 2.5M12.5 15h4"/></svg></span>
+    <div><span class="num">{{.Stats.Sessions}}</span><span class="lab">活跃会话</span></div>
+  </div>
+  <div class="card">
+    <span class="ic orange"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 13.5h6L11 21l8-10.5h-6z"/></svg></span>
+    <div><span class="num">{{.Stats.TodayCmds}}</span><span class="lab">今日命令</span></div>
+  </div>
+</div>
+
+<div class="grid2">
+  <div class="panel">
+    <h3>MCP 接入</h3>
+    <p class="sub">Agent 通过下面这个地址连接网关，请求头携带身份。</p>
+    <dl class="kv">
+      <dt>网关地址</dt>
+      <dd><code>{{.BaseURL}}/mcp</code>
+        <button class="btn glass sm" type="button" data-copy="{{.BaseURL}}/mcp">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8.5" y="8.5" width="12" height="12" rx="2.5"/><path d="M15.5 8.5v-2a2.5 2.5 0 0 0-2.5-2.5H6A2.5 2.5 0 0 0 3.5 6.5V13A2.5 2.5 0 0 0 6 15.5h2"/></svg>
+          复制
+        </button>
+      </dd>
+      <dt>身份头</dt>
+      <dd><code>X-Agent-ID</code></dd>
+      <dt>凭证头</dt>
+      <dd><code>Authorization: Bearer &lt;envelope&gt;</code></dd>
+    </dl>
+  </div>
+
+  <div class="panel">
+    <h3>快速开始</h3>
+    <p class="sub">三步把一台机器交出去。</p>
+    <div class="steps">
+      <div class="step">
+        <span class="no">1</span>
+        <div><b>录入服务器</b><span>填别名、地址与凭据</span><a href="/ui/servers">前往 →</a></div>
+      </div>
+      <div class="step">
+        <span class="no">2</span>
+        <div><b>创建 Agent</b><span>生成信封并授权 exec / sftp</span><a href="/ui/agents">前往 →</a></div>
+      </div>
+      <div class="step">
+        <span class="no">3</span>
+        <div><b>导入导出</b><span>定期备份服务器与授权</span><a href="/ui/backup">前往 →</a></div>
+      </div>
+    </div>
+    <p class="muted">导入导出恢复后需重新下发信封，secret 不可逆。</p>
+  </div>
+</div>
+</div>{{end}}

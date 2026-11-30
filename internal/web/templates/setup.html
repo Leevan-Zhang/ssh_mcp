@@ -1,1 +1,31 @@
-{{define "content"}}<div class="authwrap"><div class="authcard"><h2>设置管理员密码</h2><p class="sub">首次启动请设置，至少 12 位，之后用它登录控制台。</p>{{if .Err}}<div class="alert">{{.Err}}</div>{{end}}<form method="post" action="/ui/setup"><label class="f"><b>管理员密码</b><input name="password" type="password" placeholder="至少 12 位" minlength="12" required autofocus></label><button class="btn" type="submit" style="justify-content:center">保存并登录</button></form></div></div>{{end}}
+{{define "content"}}<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SMS · 初始化</title>
+<link rel="icon" type="image/svg+xml" href="/ui/static/favicon.svg?v=2">
+<link rel="stylesheet" href="/ui/static/style.css?v=4">
+</head>
+<body class="authbody">
+<div class="bg" aria-hidden="true"><i class="b1"></i><i class="b2"></i><i class="b3"></i></div>
+<div class="authwrap">
+  <div class="authcard">
+    <div class="authbrand">
+      <span class="logo">S</span>
+      <h2>设置管理员密码</h2>
+      <p>首次使用，先为控制台设置一个管理员密码</p>
+    </div>
+    {{if .Err}}<div class="alert warn">{{.Err}}</div>{{end}}
+    <form method="post" action="/ui/setup">
+      <label class="f"><b>管理员密码</b>
+        <input name="password" type="password" placeholder="至少 12 位" minlength="12" required autofocus>
+      </label>
+      <button class="btn" type="submit">保存并登录</button>
+      <p class="hint">至少 12 位，保存后立即进入控制台</p>
+    </form>
+  </div>
+  <p class="authfoot">SMS · SSH MCP Server</p>
+</div>
+</body>
+</html>{{end}}

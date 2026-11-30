@@ -1,1 +1,16 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#1e40af"/><text x="8" y="12" text-anchor="middle" fill="#fff" font-size="10" font-family="monospace">S</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3ea2ff"/>
+      <stop offset=".55" stop-color="#0a6cff"/>
+      <stop offset="1" stop-color="#0055d4"/>
+    </linearGradient>
+    <linearGradient id="hl" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".55"/>
+      <stop offset=".5" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#bg)"/>
+  <rect x="3" y="3" width="58" height="58" rx="16" fill="url(#hl)"/>
+  <text x="32" y="43" text-anchor="middle" fill="#fff" font-size="34" font-weight="800" font-family="-apple-system,BlinkMacSystemFont,'SF Pro Display','Helvetica Neue',sans-serif">S</text>
+</svg>

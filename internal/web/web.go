@@ -302,6 +302,7 @@ func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
+	csrf, _ := h.authed(r)
 	agents, _ := h.st.ListAgents()
 	servers, _ := h.st.ListServers()
 	audit, _ := h.st.ListAudit(1000, 0)
@@ -312,7 +313,7 @@ func (h *Handler) overview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	h.tpl["overview"].ExecuteTemplate(w, "layout", map[string]any{
-		"Title": "概览", "Active": "overview", "BaseURL": h.base,
+		"Title": "概览", "Active": "overview", "BaseURL": h.base, "CSRF": csrf,
 		"Stats": map[string]any{"Agents": len(agents), "Servers": len(servers), "Sessions": len(h.mux.ListSessions()), "TodayCmds": today},
 	})
 }

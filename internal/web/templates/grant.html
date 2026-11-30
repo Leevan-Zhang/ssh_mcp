@@ -1,34 +1,44 @@
-{{define "content"}}<div class="pagehead">
-<div>
-<h2>授权管理 · {{.Agent.Name}}</h2>
-<p>Agent ID <span class="id">{{.Agent.ID}}</span> {{if eq .Agent.Status "active"}}<span class="pill ok">启用中</span>{{else}}<span class="pill warn">已禁用 · 启用前授权不会实际生效</span>{{end}}</p>
+{{define "content"}}<div class="fade">
+<div class="pagehead">
+  <div>
+    <h2>授权管理 · {{.Agent.Name}}</h2>
+    <p>Agent ID <span class="id">{{.Agent.ID}}</span> {{if eq .Agent.Status "active"}}<span class="pill ok">启用中</span>{{else}}<span class="pill warn">已禁用 · 启用前授权不会实际生效</span>{{end}}</p>
+  </div>
+  <div class="toolbar">
+    <a class="btn glass sm" href="/ui/agents">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m14.5 6-6 6 6 6"/></svg>
+      返回列表
+    </a>
+  </div>
 </div>
-<div class="toolbar"><a class="btn ghost sm" href="/ui/agents">返回列表</a></div>
-</div>{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}<div class="panel">
-<h3>服务器权限矩阵</h3>
-<p class="sub">勾选即允许对应操作；某台服务器两项都不勾并保存，等于收回它的授权。保存后立即生效。</p>
-{{if .Servers}}<form method="post" action="/ui/grants">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="op" value="save">
-<input type="hidden" name="agent_id" value="{{.Agent.ID}}">
-<div class="table-wrap">
-<table>
-<thead>
-<tr>
-<th>服务器</th>
-<th>地址</th>
-<th>exec（远程命令）</th>
-<th>sftp（文件传输）</th>
-</tr>
-</thead>
-<tbody>{{range .Servers}}{{$g := index $.GrantMap .Alias}}<tr>
-<td><input type="hidden" name="servers" value="{{.Alias}}"><code>{{.Alias}}</code></td>
-<td>{{.Host}}:{{.Port}}</td>
-<td><label><input type="checkbox" name="exec-{{.Alias}}"{{if $g.AllowExec}} checked{{end}}> 允许</label></td>
-<td><label><input type="checkbox" name="sftp-{{.Alias}}"{{if $g.AllowSFTP}} checked{{end}}> 允许</label></td>
-</tr>{{end}}</tbody>
-</table>
+
+{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}
+
+<div class="panel">
+  <h3>服务器权限矩阵</h3>
+  <p class="sub">打开开关即允许对应操作；某台服务器两项都关闭并保存，等于收回它的授权。保存后立即生效。</p>
+  {{if .Servers}}<form method="post" action="/ui/grants">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <input type="hidden" name="op" value="save">
+    <input type="hidden" name="agent_id" value="{{.Agent.ID}}">
+    {{range .Servers}}{{$g := index $.GrantMap .Alias}}<div class="grant-row">
+      <input type="hidden" name="servers" value="{{.Alias}}">
+      <div class="gr-info">
+        <code>{{.Alias}}</code>
+        <span>{{.Host}}:{{.Port}}</span>
+      </div>
+      <div class="gr-ops">
+        <label class="gr-toggle">
+          <span class="gr-lab"><b>exec</b><i>远程命令</i></span>
+          <input type="checkbox" name="exec-{{.Alias}}"{{if $g.AllowExec}} checked{{end}} class="switch">
+        </label>
+        <label class="gr-toggle">
+          <span class="gr-lab"><b>sftp</b><i>文件传输</i></span>
+          <input type="checkbox" name="sftp-{{.Alias}}"{{if $g.AllowSFTP}} checked{{end}} class="switch">
+        </label>
+      </div>
+    </div>{{end}}
+    <div class="mt"><button class="btn" type="submit">保存授权</button></div>
+  </form>{{else}}<div class="empty"><b>还没有可授权的服务器</b>先去 <a href="/ui/servers">服务器页</a> 录入一台。</div>{{end}}
 </div>
-<div><button class="btn" type="submit">保存授权</button></div>
-</form>{{else}}<div class="empty">还没有可授权的服务器，先去 <a href="/ui/servers">服务器页</a> 录入一台。</div>{{end}}
 </div>{{end}}

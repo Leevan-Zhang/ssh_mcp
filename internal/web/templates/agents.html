@@ -1,95 +1,118 @@
-{{define "content"}}<div class="pagehead">
-<div>
-<h2>Agent 与授权</h2>
-<p>创建调用方身份并授权它能碰哪些服务器。secret 只显示一次。</p>
+{{define "content"}}<div class="fade">
+<div class="pagehead">
+  <div>
+    <h2>Agent 与授权</h2>
+    <p>创建调用方身份并授权它能碰哪些服务器。secret 只显示一次。</p>
+  </div>
+  <div class="toolbar">
+    <input class="search" data-filter-table="#agent-table" placeholder="搜索 Agent 名称 / ID">
+  </div>
 </div>
-<div class="toolbar">
-<input class="search" data-filter-table="#agent-table" placeholder="搜索 Agent 名称 / ID">
+
+{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}
+{{if .Flash}}
+<div class="flash {{if .Flash.Err}}bad{{else}}ok{{end}}">
+  <div class="flash-head">
+    <span class="flash-ic">{{if .Flash.Err}}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v5m0 3.5h.01"/><circle cx="12" cy="12" r="9"/></svg>
+    {{else}}
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>
+    {{end}}</span>
+    <div>
+      <b>{{if .Flash.Err}}创建失败{{else}}已生成凭证<span class="badge-once">仅显示一次</span>{{end}}</b>
+    </div>
+  </div>
+  {{if .Flash.Err}}
+  <p>创建失败：{{.Flash.Err}}</p>
+  {{else}}
+  <p>已为 <b>{{.Flash.Name}}</b> 生成 MCP 接入凭证，请立即下载并保存到调用方配置：</p>
+  <div class="opsrow">
+    <a class="btn" href="/ui/agents?download={{.Flash.ID}}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/></svg>
+      下载 agent.json
+    </a>
+    <button class="btn glass" type="button" data-copy-target="#flash-json">复制 JSON</button>
+  </div>
+  <pre id="flash-json">{{.Flash.Credential}}</pre>
+  <p class="muted">凭证仅在本页显示一次，刷新后不再出现；导入导出恢复后需重新下发信封。</p>
+  {{end}}
 </div>
-</div>{{if .Msg}}<div class="alert">{{.Msg}}</div>{{end}}{{if .Flash}}<div class="alert {{if .Flash.Err}}warn{{else}}ok{{end}}">{{if .Flash.Err}}创建失败：{{.Flash.Err}}{{else}}已为 <b>{{.Flash.Name}}</b> 生成凭证，请立即下载保存：<br>
-<a class="btn sm" href="/ui/agents?download={{.Flash.ID}}">下载 agent.json</a>
-<pre>{{.Flash.Credential}}</pre>
-<p class="muted">凭证仅在本页显示一次，刷新后不再出现；导入导出恢复后需重新下发信封。</p>{{end}}</div>{{end}}<div class="panel">
-<div class="table-wrap">
-<table id="agent-table">
-<thead>
-<tr>
-<th>名称</th>
-<th>ID</th>
-<th>状态</th>
-<th>MCP 连接</th>
-<th>最近连接</th>
-<th>最近动作</th>
-<th>操作</th>
-</tr>
-</thead>
-<tbody>{{range .Agents}}<tr>
-<td>{{.Name}}</td>
-<td><span class="id">{{.ID}}</span></td>
-<td>{{if eq .Status "active"}}<span class="pill ok">启用中</span>{{else}}<span class="pill warn">已禁用</span>{{end}}</td>
-<td>{{if ne .Status "active"}}<span class="pill dim">不可用</span>{{else if .Online}}<span class="pill ok">已连接</span>{{else}}<span class="pill dim">未连接</span>{{end}}</td>
-<td>{{.SeenText}}</td>
-<td>{{.ActionText}}</td>
-<td><div class="opsrow"><a class="btn ghost sm" href="/ui/agents?grant={{.ID}}">授权</a>{{if eq .Status "active"}}<form class="inline" method="post" action="/ui/agents">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="op" value="disable">
-<input type="hidden" name="id" value="{{.ID}}">
-<button class="btn ghost sm" type="submit">禁用</button>
-</form>{{else}}<form class="inline" method="post" action="/ui/agents">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="op" value="enable">
-<input type="hidden" name="id" value="{{.ID}}">
-<button class="btn ghost sm" type="submit">启用</button>
-</form>{{end}}<form class="inline" method="post" action="/ui/agents" onsubmit="return confirm('删除该 Agent？授权会一并清理')">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="op" value="del">
-<input type="hidden" name="id" value="{{.ID}}">
-<button class="btn danger sm" type="submit">删除</button>
-</form></div></td>
-</tr>{{else}}<tr>
-<td colspan="7"><div class="empty">还没有 Agent，先在下面创建一个。</div></td>
-</tr>{{end}}</tbody>
-</table>
-</div>
-</div>
+{{end}}
+
 <div class="panel">
-<h3>新建 Agent</h3>
-<p class="sub">一个 Agent 对应一个调用方，信封即它的登录凭证。创建后在列表行点「授权」配置它能访问的服务器。</p>
-<form class="grid" method="post" action="/ui/agents">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
-<label class="f"><b>名称</b><input name="name" placeholder="如 claude-mac" required></label>
-<div><button class="btn" type="submit">创建并生成信封</button></div>
-</form>
+  <div class="table-wrap">
+    <table id="agent-table">
+      <thead>
+        <tr><th>名称</th><th>ID</th><th>状态</th><th>MCP 连接</th><th>最近连接</th><th>最近动作</th><th>操作</th></tr>
+      </thead>
+      <tbody>{{range .Agents}}<tr>
+        <td>{{.Name}}</td>
+        <td><span class="id">{{.ID}}</span></td>
+        <td>{{if eq .Status "active"}}<span class="pill ok">启用中</span>{{else}}<span class="pill warn">已禁用</span>{{end}}</td>
+        <td>{{if ne .Status "active"}}<span class="conn off"><i></i>不可用</span>{{else if .Online}}<span class="conn on"><i></i>已连接</span>{{else}}<span class="conn off"><i></i>未连接</span>{{end}}</td>
+        <td>{{.SeenText}}</td>
+        <td>{{.ActionText}}</td>
+        <td><div class="opsrow">
+          <a class="btn glass sm" href="/ui/agents?grant={{.ID}}">授权</a>
+          {{if eq .Status "active"}}<form class="inline" method="post" action="/ui/agents">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="op" value="disable">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn glass sm" type="submit">禁用</button>
+          </form>{{else}}<form class="inline" method="post" action="/ui/agents">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="op" value="enable">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn glass sm" type="submit">启用</button>
+          </form>{{end}}
+          <form class="inline" method="post" action="/ui/agents" onsubmit="return confirm('删除该 Agent？授权会一并清理')">
+            <input type="hidden" name="csrf" value="{{$.CSRF}}">
+            <input type="hidden" name="op" value="del">
+            <input type="hidden" name="id" value="{{.ID}}">
+            <button class="btn danger sm" type="submit">删除</button>
+          </form>
+        </div></td>
+      </tr>{{else}}<tr>
+        <td colspan="7"><div class="empty"><b>还没有 Agent</b>先在下方创建一个调用方。</div></td>
+      </tr>{{end}}</tbody>
+    </table>
+  </div>
 </div>
+
 <div class="panel">
-<h3>当前授权</h3>
-<p class="sub">删服务器或删 Agent 时，对应授权会自动清理；点 Agent 行的「授权」按钮可精细调整 exec / sftp。</p>
-<div class="table-wrap">
-<table>
-<thead>
-<tr>
-<th>Agent</th>
-<th>服务器</th>
-<th>exec</th>
-<th>sftp</th>
-<th>操作</th>
-</tr>
-</thead>
-<tbody>{{range .Grants}}<tr>
-<td>{{.AgentName}} {{if eq .AgentStatus "active"}}<span class="pill ok">启用中</span>{{else if eq .AgentStatus "disabled"}}<span class="pill warn">已禁用</span>{{else}}<span class="pill dim">未知</span>{{end}}</td>
-<td><code>{{.ServerAlias}}</code></td>
-<td>{{if .AllowExec}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
-<td>{{if .AllowSFTP}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
-<td><form class="inline" method="post" action="/ui/grants">
-<input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input type="hidden" name="op" value="del">
-<input type="hidden" name="agent_id" value="{{.AgentID}}">
-<input type="hidden" name="server" value="{{.ServerAlias}}">
-<button class="btn ghost sm" type="submit">移除</button>
-</form></td>
-</tr>{{else}}<tr>
-<td colspan="5"><div class="empty">暂无授权，点上方 Agent 行的「授权」按钮开始配置。</div></td>
-</tr>{{end}}</tbody>
-</table>
+  <h3>新建 Agent</h3>
+  <p class="sub">一个 Agent 对应一个调用方，信封即它的登录凭证。创建后在列表行点「授权」配置它能访问的服务器。</p>
+  <form class="grid" method="post" action="/ui/agents">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label class="f"><b>名称</b><input name="name" placeholder="如 claude-mac" required></label>
+    <div><button class="btn" type="submit">创建并生成信封</button></div>
+  </form>
+</div>
+
+<div class="panel">
+  <h3>当前授权</h3>
+  <p class="sub">删服务器或删 Agent 时，对应授权会自动清理；点 Agent 行的「授权」按钮可精细调整 exec / sftp。</p>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Agent</th><th>服务器</th><th>exec</th><th>sftp</th><th>操作</th></tr>
+      </thead>
+      <tbody>{{range .Grants}}<tr>
+        <td>{{.AgentName}} {{if eq .AgentStatus "active"}}<span class="pill ok">启用中</span>{{else if eq .AgentStatus "disabled"}}<span class="pill warn">已禁用</span>{{else}}<span class="pill dim">未知</span>{{end}}</td>
+        <td><code>{{.ServerAlias}}</code></td>
+        <td>{{if .AllowExec}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
+        <td>{{if .AllowSFTP}}<span class="pill ok">允许</span>{{else}}<span class="pill dim">拒绝</span>{{end}}</td>
+        <td><form class="inline" method="post" action="/ui/grants">
+          <input type="hidden" name="csrf" value="{{$.CSRF}}">
+          <input type="hidden" name="op" value="del">
+          <input type="hidden" name="agent_id" value="{{.AgentID}}">
+          <input type="hidden" name="server" value="{{.ServerAlias}}">
+          <button class="btn glass sm" type="submit">移除</button>
+        </form></td>
+      </tr>{{else}}<tr>
+        <td colspan="5"><div class="empty"><b>暂无授权</b>点上方 Agent 行的「授权」按钮开始配置。</div></td>
+      </tr>{{end}}</tbody>
+    </table>
+  </div>
 </div>
 </div>{{end}}
