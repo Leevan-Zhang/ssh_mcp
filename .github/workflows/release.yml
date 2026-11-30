@@ -41,10 +41,18 @@ jobs:
               echo "- \`$n\` — [直接下载](https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${n})"
             done
           } > release-notes.md
-      - uses: softprops/action-gh-release@v2
-        with:
-          name: ${{ env.RELEASE_TITLE }}
-          body_path: release-notes.md
-          files: dist/sms-*
-          prerelease: true
-          generate_release_notes: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/sms-* --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "$RELEASE_TITLE" --notes-file release-notes.md --prerelease
+          else
+            gh release create "$GITHUB_REF_NAME" dist/sms-* \
+              --title "$RELEASE_TITLE" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              --prerelease
+          fi
