@@ -48,7 +48,7 @@ jobs:
         run: |
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" dist/sms-* --clobber
-            gh release edit "$GITHUB_REF_NAME" --title "$RELEASE_TITLE" --notes-file release-notes.md --prerelease
+            gh release edit "$GITHUB_REF_NAME" --title "$RELEASE_TITLE" --notes-file release-notes.md --prerelease --draft=false
           else
             gh release create "$GITHUB_REF_NAME" dist/sms-* \
               --title "$RELEASE_TITLE" \
